@@ -8,6 +8,10 @@
 
 BEGIN_MESSAGE_MAP(CMyPaintDlg, CDialog)
     ON_WM_PAINT()
+    ON_WM_LBUTTONDOWN()
+    ON_WM_MOUSEMOVE()
+    ON_WM_LBUTTONUP()
+    ON_BN_CLICKED(IDC_BTN_BRUSH, &CMyPaintDlg::OnBnClickedBtnBrush)
 END_MESSAGE_MAP()
 
 CMyPaintDlg::CMyPaintDlg(CWnd* pParent) : CDialog(IDD_MYPAINT_DIALOG, pParent)
@@ -43,4 +47,51 @@ void CMyPaintDlg::OnPaint()
 {
     CPaintDC dc(this);
     m_canvas.Draw(dc, 0, 0);  // 도화지를 화면에 출력
+}
+
+void CMyPaintDlg::OnBnClickedBtnBrush()
+{
+    m_tool = Tool::Brush;
+}
+
+void CMyPaintDlg::OnLButtonDown(UINT nFlags, CPoint point)
+{
+    if (m_tool == Tool::Brush && point.y >= kCanvasTop)
+    {
+        m_drawing = true;
+        m_prev = CPoint(point.x, point.y - kCanvasTop);   // 화면 좌표 → 도화지 좌표
+        SetCapture();                     // 창 밖으로 나가도 마우스 추적
+    }
+    CDialog::OnLButtonDown(nFlags, point);
+}
+
+void CMyPaintDlg::OnMouseMove(UINT nFlags, CPoint point)
+{
+    if (m_drawing)
+    {
+        CPoint cur(point.x, point.y - kCanvasTop);
+
+        CDC* pDC = CDC::FromHandle(m_canvas.GetDC());
+        CPen pen(PS_SOLID, m_width, m_color);
+        CPen* pOld = pDC->SelectObject(&pen);
+        pDC->MoveTo(m_prev);
+        pDC->LineTo(cur);
+        pDC->SelectObject(pOld);
+        m_canvas.ReleaseDC();
+
+        m_prev = cur;
+        InvalidateRect(CRect(0, kCanvasTop, m_canvas.GetWidth(),
+            kCanvasTop + m_canvas.GetHeight()), FALSE);
+    }
+    CDialog::OnMouseMove(nFlags, point);
+}
+
+void CMyPaintDlg::OnLButtonUp(UINT nFlags, CPoint point)
+{
+    if (m_drawing)
+    {
+        m_drawing = false;
+        ReleaseCapture();
+    }
+    CDialog::OnLButtonUp(nFlags, point);
 }
