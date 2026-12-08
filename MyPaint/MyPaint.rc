@@ -17,11 +17,11 @@
 #undef APSTUDIO_READONLY_SYMBOLS
 
 /////////////////////////////////////////////////////////////////////////////
-// ����(�̱�) resources
+// Korean resources
 
-#if !defined(AFX_RESOURCE_DLL) || defined(AFX_TARG_ENU)
-LANGUAGE LANG_ENGLISH, SUBLANG_ENGLISH_US
-#pragma code_page(1252)
+#if !defined(AFX_RESOURCE_DLL) || defined(AFX_TARG_KOR)
+LANGUAGE LANG_KOREAN, SUBLANG_DEFAULT
+#pragma code_page(65001)
 
 #ifdef APSTUDIO_INVOKED
 /////////////////////////////////////////////////////////////////////////////
@@ -29,12 +29,12 @@ LANGUAGE LANG_ENGLISH, SUBLANG_ENGLISH_US
 // TEXTINCLUDE
 //
 
-1 TEXTINCLUDE 
+1 TEXTINCLUDE
 BEGIN
     "Resource.h\0"
 END
 
-2 TEXTINCLUDE 
+2 TEXTINCLUDE
 BEGIN
     "#ifndef APSTUDIO_INVOKED\r\n"
     "#include ""targetver.h""\r\n"
@@ -44,15 +44,15 @@ BEGIN
     "\0"
 END
 
-3 TEXTINCLUDE 
+3 TEXTINCLUDE
 BEGIN
     "#define _AFX_NO_SPLITTER_RESOURCES\r\n"
     "#define _AFX_NO_OLE_RESOURCES\r\n"
     "#define _AFX_NO_TRACKER_RESOURCES\r\n"
     "#define _AFX_NO_PROPERTY_RESOURCES\r\n"
     "\r\n"
-    "#if !defined(AFX_RESOURCE_DLL) || defined(AFX_TARG_ENU)\r\n"
-    "LANGUAGE 9, 1\r\n"
+    "#if !defined(AFX_RESOURCE_DLL) || defined(AFX_TARG_KOR)\r\n"
+    "LANGUAGE 18, 1\r\n"
     "#include ""res\\MyPaint.rc2""\r\n"
     "#include ""afxres.rc""\r\n"
     "#endif\r\n"
@@ -67,15 +67,136 @@ END
 // Dialog
 //
 
-IDD_MYPAINT_DIALOG DIALOGEX 0, 0, 480, 300
-STYLE DS_SETFONT | DS_FIXEDSYS | WS_MINIMIZEBOX | WS_MAXIMIZEBOX | WS_POPUP | WS_VISIBLE | WS_CAPTION | WS_SYSMENU | WS_THICKFRAME
-EXSTYLE WS_EX_APPWINDOW
+IDD_MYPAINT_DIALOG DIALOGEX 0, 0, 640, 420
+STYLE DS_SETFONT | DS_FIXEDSYS | WS_MINIMIZEBOX | WS_MAXIMIZEBOX | WS_POPUP | WS_CLIPCHILDREN | WS_CAPTION | WS_SYSMENU | WS_THICKFRAME
+EXSTYLE WS_EX_APPWINDOW | WS_EX_ACCEPTFILES
 CAPTION "MyPaint"
-FONT 9, "MS Shell Dlg", 0, 0, 0x1
+MENU IDR_MAINMENU
+FONT 9, "맑은 고딕", 400, 0, 0x81
 BEGIN
-    DEFPUSHBUTTON   "OK",IDOK,364,278,50,14
-    PUSHBUTTON      "Cancel",IDCANCEL,418,278,50,14
-    PUSHBUTTON      "Brush",IDC_BTN_BRUSH,4,5,50,14
+END
+
+IDD_RESIZE DIALOGEX 0, 0, 220, 150
+STYLE DS_SETFONT | DS_MODALFRAME | DS_FIXEDSYS | WS_POPUP | WS_CAPTION | WS_SYSMENU
+CAPTION "크기 조정"
+FONT 9, "맑은 고딕", 400, 0, 0x81
+BEGIN
+    LTEXT           "",IDC_STATIC_ORIG,10,8,200,10
+    GROUPBOX        "크기 조정",IDC_STATIC,7,22,206,98
+    CONTROL         "백분율(&P)",IDC_RADIO_PERCENT,"Button",BS_AUTORADIOBUTTON | WS_GROUP | WS_TABSTOP,18,36,70,10
+    CONTROL         "픽셀(&X)",IDC_RADIO_PIXEL,"Button",BS_AUTORADIOBUTTON,100,36,70,10
+    LTEXT           "가로(&H):",IDC_STATIC,18,56,50,8
+    EDITTEXT        IDC_EDIT_W,74,54,70,14,ES_AUTOHSCROLL | ES_NUMBER | WS_GROUP
+    LTEXT           "세로(&V):",IDC_STATIC,18,76,50,8
+    EDITTEXT        IDC_EDIT_H,74,74,70,14,ES_AUTOHSCROLL | ES_NUMBER
+    CONTROL         "가로 세로 비율 유지(&M)",IDC_CHECK_ASPECT,"Button",BS_AUTOCHECKBOX | WS_TABSTOP,18,98,150,10
+    DEFPUSHBUTTON   "확인",IDOK,108,128,50,14
+    PUSHBUTTON      "취소",IDCANCEL,163,128,50,14
+END
+
+
+/////////////////////////////////////////////////////////////////////////////
+//
+// Menu
+//
+
+IDR_MAINMENU MENU
+BEGIN
+    POPUP "파일(&F)"
+    BEGIN
+        MENUITEM "새로 만들기(&N)\tCtrl+N",          IDM_FILE_NEW
+        MENUITEM "열기(&O)...\tCtrl+O",              IDM_FILE_OPEN
+        MENUITEM "저장(&S)\tCtrl+S",                 IDM_FILE_SAVE
+        MENUITEM "다른 이름으로 저장(&A)...\tCtrl+Shift+S", IDM_FILE_SAVE_AS
+        MENUITEM SEPARATOR
+        MENUITEM "끝내기(&X)\tAlt+F4",               IDM_FILE_EXIT
+    END
+    POPUP "편집(&E)"
+    BEGIN
+        MENUITEM "실행 취소(&U)\tCtrl+Z",            IDM_EDIT_UNDO
+        MENUITEM "다시 실행(&R)\tCtrl+Y",            IDM_EDIT_REDO
+        MENUITEM SEPARATOR
+        MENUITEM "잘라내기(&T)\tCtrl+X",             IDM_EDIT_CUT
+        MENUITEM "복사(&C)\tCtrl+C",                 IDM_EDIT_COPY
+        MENUITEM "붙여넣기(&P)\tCtrl+V",             IDM_EDIT_PASTE
+        MENUITEM "삭제(&D)\tDel",                    IDM_EDIT_DELETE
+        MENUITEM SEPARATOR
+        MENUITEM "모두 선택(&A)\tCtrl+A",            IDM_EDIT_SELECT_ALL
+    END
+    POPUP "이미지(&I)"
+    BEGIN
+        MENUITEM "자르기(&C)\tCtrl+Shift+X",         IDM_IMAGE_CROP
+        MENUITEM "크기 조정(&R)...\tCtrl+W",         IDM_IMAGE_RESIZE
+        MENUITEM SEPARATOR
+        MENUITEM "오른쪽으로 90도 회전(&T)",         IDM_ROTATE_RIGHT
+        MENUITEM "왼쪽으로 90도 회전(&L)",           IDM_ROTATE_LEFT
+        MENUITEM "180도 회전(&8)",                   IDM_ROTATE_180
+        MENUITEM "가로로 대칭 이동(&H)",             IDM_FLIP_H
+        MENUITEM "세로로 대칭 이동(&V)",             IDM_FLIP_V
+        MENUITEM SEPARATOR
+        MENUITEM "색 반전(&I)\tCtrl+Shift+I",        IDM_IMAGE_INVERT
+    END
+    POPUP "도구(&T)"
+    BEGIN
+        MENUITEM "선택(&S)",                         IDM_TOOL_SELECT
+        MENUITEM "연필(&P)",                         IDM_TOOL_PENCIL
+        MENUITEM "브러시(&B)",                       IDM_TOOL_BRUSH
+        MENUITEM "지우개(&E)",                       IDM_TOOL_ERASER
+        MENUITEM "채우기(&F)",                       IDM_TOOL_FILL
+        MENUITEM "색 선택(&K)",                      IDM_TOOL_PICKER
+        MENUITEM "텍스트(&T)",                       IDM_TOOL_TEXT
+        MENUITEM "돋보기(&M)",                       IDM_TOOL_MAGNIFIER
+        MENUITEM SEPARATOR
+        MENUITEM "텍스트 글꼴(&O)...",               IDM_TEXT_FONT
+        MENUITEM "색 편집(&D)...",                   IDM_EDIT_COLORS
+        MENUITEM "색 1/색 2 바꾸기(&X)",             IDM_SWAP_COLORS
+    END
+    POPUP "보기(&V)"
+    BEGIN
+        MENUITEM "확대(&I)\tCtrl+PgUp",              IDM_VIEW_ZOOM_IN
+        MENUITEM "축소(&O)\tCtrl+PgDn",              IDM_VIEW_ZOOM_OUT
+        MENUITEM "실제 크기(&A)\tCtrl+0",            IDM_VIEW_ZOOM_100
+        MENUITEM "창에 맞추기(&F)",                  IDM_VIEW_ZOOM_FIT
+        MENUITEM SEPARATOR
+        MENUITEM "눈금선(&G)\tCtrl+G",               IDM_VIEW_GRID
+    END
+    POPUP "도움말(&H)"
+    BEGIN
+        MENUITEM "MyPaint 정보(&A)",                 IDM_HELP_ABOUT
+    END
+END
+
+
+/////////////////////////////////////////////////////////////////////////////
+//
+// Accelerator
+//
+
+IDR_ACCEL ACCELERATORS
+BEGIN
+    "N",            IDM_FILE_NEW,           VIRTKEY, CONTROL, NOINVERT
+    "O",            IDM_FILE_OPEN,          VIRTKEY, CONTROL, NOINVERT
+    "S",            IDM_FILE_SAVE,          VIRTKEY, CONTROL, NOINVERT
+    "S",            IDM_FILE_SAVE_AS,       VIRTKEY, SHIFT, CONTROL, NOINVERT
+    VK_F12,         IDM_FILE_SAVE_AS,       VIRTKEY, NOINVERT
+    "Z",            IDM_EDIT_UNDO,          VIRTKEY, CONTROL, NOINVERT
+    "Y",            IDM_EDIT_REDO,          VIRTKEY, CONTROL, NOINVERT
+    "X",            IDM_EDIT_CUT,           VIRTKEY, CONTROL, NOINVERT
+    "C",            IDM_EDIT_COPY,          VIRTKEY, CONTROL, NOINVERT
+    "V",            IDM_EDIT_PASTE,         VIRTKEY, CONTROL, NOINVERT
+    VK_DELETE,      IDM_EDIT_DELETE,        VIRTKEY, NOINVERT
+    "A",            IDM_EDIT_SELECT_ALL,    VIRTKEY, CONTROL, NOINVERT
+    "X",            IDM_IMAGE_CROP,         VIRTKEY, SHIFT, CONTROL, NOINVERT
+    "W",            IDM_IMAGE_RESIZE,       VIRTKEY, CONTROL, NOINVERT
+    "I",            IDM_IMAGE_INVERT,       VIRTKEY, SHIFT, CONTROL, NOINVERT
+    VK_PRIOR,       IDM_VIEW_ZOOM_IN,       VIRTKEY, CONTROL, NOINVERT
+    VK_NEXT,        IDM_VIEW_ZOOM_OUT,      VIRTKEY, CONTROL, NOINVERT
+    VK_ADD,         IDM_VIEW_ZOOM_IN,       VIRTKEY, CONTROL, NOINVERT
+    VK_SUBTRACT,    IDM_VIEW_ZOOM_OUT,      VIRTKEY, CONTROL, NOINVERT
+    0xBB,           IDM_VIEW_ZOOM_IN,       VIRTKEY, CONTROL, NOINVERT
+    0xBD,           IDM_VIEW_ZOOM_OUT,      VIRTKEY, CONTROL, NOINVERT
+    "0",            IDM_VIEW_ZOOM_100,      VIRTKEY, CONTROL, NOINVERT
+    "G",            IDM_VIEW_GRID,          VIRTKEY, CONTROL, NOINVERT
 END
 
 
@@ -99,7 +220,7 @@ VS_VERSION_INFO VERSIONINFO
 BEGIN
     BLOCK "StringFileInfo"
     BEGIN
-        BLOCK "040904B0"
+        BLOCK "041204B0"
         BEGIN
             VALUE "FileDescription", "MyPaint"
             VALUE "FileVersion", "1.0.0.1"
@@ -111,37 +232,11 @@ BEGIN
     END
     BLOCK "VarFileInfo"
     BEGIN
-        VALUE "Translation", 0x409, 1200
+        VALUE "Translation", 0x412, 1200
     END
 END
 
-
-/////////////////////////////////////////////////////////////////////////////
-//
-// DESIGNINFO
-//
-
-#ifdef APSTUDIO_INVOKED
-GUIDELINES DESIGNINFO
-BEGIN
-    IDD_MYPAINT_DIALOG, DIALOG
-    BEGIN
-    END
-END
-#endif    // APSTUDIO_INVOKED
-
-
-/////////////////////////////////////////////////////////////////////////////
-//
-// AFX_DIALOG_LAYOUT
-//
-
-IDD_MYPAINT_DIALOG AFX_DIALOG_LAYOUT
-BEGIN
-    0
-END
-
-#endif    // ����(�̱�) resources
+#endif    // Korean resources
 /////////////////////////////////////////////////////////////////////////////
 
 
@@ -156,12 +251,11 @@ END
 #define _AFX_NO_TRACKER_RESOURCES
 #define _AFX_NO_PROPERTY_RESOURCES
 
-#if !defined(AFX_RESOURCE_DLL) || defined(AFX_TARG_ENU)
-LANGUAGE 9, 1
+#if !defined(AFX_RESOURCE_DLL) || defined(AFX_TARG_KOR)
+LANGUAGE 18, 1
 #include "res\MyPaint.rc2"
 #include "afxres.rc"
 #endif
 
 /////////////////////////////////////////////////////////////////////////////
 #endif    // not APSTUDIO_INVOKED
-

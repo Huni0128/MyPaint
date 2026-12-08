@@ -1,0 +1,159 @@
+#pragma once
+#include "PaintTypes.h"
+#include "ImageOps.h"
+
+class PaintDocument;
+
+// 도화지를 확대/스크롤해서 보여 주고 마우스로 그리는 자식 창
+class CCanvasView : public CWnd
+{
+public:
+    BOOL Create(CWnd* parent, UINT id, PaintDocument* doc, PaintState* state);
+    void SetDpi(int dpi);
+
+    // 상태 조회
+    bool HasSelection() const { return m_hasSelection; }
+    bool HasFloating() const { return static_cast<bool>(m_float); }
+    bool IsTextEditing() const { return m_textEdit.GetSafeHwnd() != nullptr; }
+    bool IsTextEditFocused() const;
+    bool GetCursorImagePos(CPoint& pos) const;
+    bool GetSelectionSize(CSize& size) const;
+
+    // 진행 중인 텍스트, 떠 있는 선택 영역을 모두 확정한다.
+    void CommitPending();
+    // Esc 키
+    void CancelInteraction();
+
+    void ClearSelection(bool commit);
+    void CommitText();
+    void CancelText();
+    void SelectAll();
+    void DeleteSelection();
+    bool CopySelection();
+    bool PasteImage(ImageOps::ImagePtr image);
+    bool CropToSelection();
+    // 선택 영역을 들어 올려(필요하면) 떠 있는 이미지를 돌려준다. 회전, 반전 등에 쓴다.
+    CImage* LiftSelection();
+    void ReplaceFloating(ImageOps::ImagePtr image);
+
+    void OnToolChanged();
+    void OnStateChanged();
+    void OnDocumentChanged(bool resetScroll);
+
+    void ZoomIn();
+    void ZoomOut();
+    void ZoomTo(double zoom);
+    void ZoomToFit();
+
+protected:
+    afx_msg void OnPaint();
+    afx_msg BOOL OnEraseBkgnd(CDC* pDC);
+    afx_msg void OnSize(UINT nType, int cx, int cy);
+    afx_msg void OnHScroll(UINT nSBCode, UINT nPos, CScrollBar* pScrollBar);
+    afx_msg void OnVScroll(UINT nSBCode, UINT nPos, CScrollBar* pScrollBar);
+    afx_msg BOOL OnMouseWheel(UINT nFlags, short zDelta, CPoint pt);
+    afx_msg void OnMouseHWheel(UINT nFlags, short zDelta, CPoint pt);
+    afx_msg void OnLButtonDown(UINT nFlags, CPoint point);
+    afx_msg void OnLButtonUp(UINT nFlags, CPoint point);
+    afx_msg void OnRButtonDown(UINT nFlags, CPoint point);
+    afx_msg void OnRButtonUp(UINT nFlags, CPoint point);
+    afx_msg void OnMouseMove(UINT nFlags, CPoint point);
+    afx_msg void OnMouseLeave();
+    afx_msg BOOL OnSetCursor(CWnd* pWnd, UINT nHitTest, UINT message);
+    afx_msg void OnCaptureChanged(CWnd* pWnd);
+    afx_msg void OnTimer(UINT_PTR nIDEvent);
+    afx_msg void OnKeyDown(UINT nChar, UINT nRepCnt, UINT nFlags);
+    afx_msg UINT OnGetDlgCode();
+    afx_msg HBRUSH OnCtlColor(CDC* pDC, CWnd* pWnd, UINT nCtlColor);
+    afx_msg void OnTextChanged();
+    DECLARE_MESSAGE_MAP()
+
+private:
+    enum class Action { None, Freehand, Shape, Selecting, MovingSelection, ResizeCanvas };
+    enum class Handle { None, Right, Bottom, Corner };
+
+    int S(int value) const { return MulDiv(value, m_dpi, 96); }
+    double Zoom() const { return m_state->zoom; }
+    int Margin() const { return S(16); }
+    int ScaledWidth() const;
+    int ScaledHeight() const;
+
+    // 좌표 변환
+    CPoint Origin() const;
+    CPoint ViewToImage(CPoint view) const;
+    CPoint ImageToView(CPoint image) const;
+    CRect ImageToView(const CRect& image) const;
+    CRect CanvasViewRect() const;
+    bool InsideImage(CPoint image) const;
+
+    void UpdateScrollBars();
+    void ScrollTo(int x, int y);
+    void ZoomAt(double zoom, CPoint anchor);
+    void ZoomStep(bool zoomIn, CPoint anchor);
+    void Notify(WPARAM flags);
+    void InvalidateImageRect(const CRect& imageRect);
+
+    // 마우스 동작
+    void BeginAction(CPoint point, int button);
+    void StartCapture(Action action, int button);
+    void FinishAction();
+    void CancelAction();
+
+    void BeginFreehand(CPoint image, int button);
+    void StrokeSegment(CPoint a, CPoint b);
+    void Spray(CPoint center);
+    void BeginShape(CPoint image, int button);
+    void UpdateShape(CPoint image);
+    void DrawShape(CPoint p0, CPoint p1);
+    void FillAt(CPoint image, int button);
+    void PickColor(CPoint image, int button);
+    void BeginSelect(CPoint image);
+    void Lift();
+    void BeginText(CPoint image);
+    void CreateTextEdit();
+    void PositionTextEdit();
+    int TextLineHeight();
+
+    Handle HitHandle(CPoint view) const;
+    CRect HandleRect(Handle handle) const;
+    CRect EraserViewRect() const;
+    void ShowContextMenu(CPoint view);
+    void DrawOverlays(CDC& dc);
+
+    PaintDocument* m_doc = nullptr;
+    PaintState* m_state = nullptr;
+    int m_dpi = 96;
+    int m_scrollX = 0;
+    int m_scrollY = 0;
+    bool m_updatingScroll = false;
+
+    Action m_action = Action::None;
+    int m_button = 0;                 // 1 = 왼쪽, 2 = 오른쪽
+    COLORREF m_strokeColor = 0;
+    CPoint m_last;                    // 자유 그리기 직전 점
+    CPoint m_shapeStart, m_shapeEnd;
+
+    // 선택 영역 (이미지 좌표, 오른쪽/아래 경계 제외)
+    bool m_hasSelection = false;
+    CRect m_selRect;
+    CPoint m_selStart;
+    CPoint m_dragOffset;
+    CPoint m_moveOrigin;
+    ImageOps::ImagePtr m_float;       // 들어 올린 선택 영역
+
+    // 캔버스 크기 조절 핸들
+    Handle m_handle = Handle::None;
+    CSize m_resizeSize;
+
+    // 텍스트 도구
+    CEdit m_textEdit;
+    CFont m_editFont;
+    CRect m_textRect;                 // 이미지 좌표
+
+    // 마우스 위치
+    bool m_mouseInside = false;
+    bool m_trackingLeave = false;
+    CPoint m_hoverImage;
+
+    std::mt19937 m_rng{ std::random_device{}() };
+};

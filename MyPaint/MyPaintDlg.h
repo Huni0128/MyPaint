@@ -1,38 +1,100 @@
 ﻿#pragma once
-#include <atlimage.h>
+#include "PaintTypes.h"
+#include "PaintDocument.h"
+#include "ToolRibbon.h"
+#include "CanvasView.h"
+#include "StatusPanel.h"
 
+// 메인 대화 상자. 리본, 도화지, 상태 표시줄을 배치하고 메뉴/단축키 명령을 처리한다.
 class CMyPaintDlg : public CDialog
 {
 public:
     explicit CMyPaintDlg(CWnd* pParent = nullptr);
+    ~CMyPaintDlg() override;
 
 #ifdef AFX_DESIGN_TIME
     enum { IDD = IDD_MYPAINT_DIALOG };
 #endif
 
 protected:
-    void DoDataExchange(CDataExchange* pDX) override;
-
     BOOL OnInitDialog() override;
-    
-    afx_msg void OnPaint();
-    afx_msg void OnLButtonDown(UINT nFlags, CPoint point);
-    afx_msg void OnMouseMove(UINT nFlags, CPoint point);
-    afx_msg void OnLButtonUp(UINT nFlags, CPoint point);
-    afx_msg void OnBnClickedBtnBrush();
+    BOOL PreTranslateMessage(MSG* pMsg) override;
+    void OnOK() override;
+    void OnCancel() override;
 
+    afx_msg void OnSize(UINT nType, int cx, int cy);
+    afx_msg void OnGetMinMaxInfo(MINMAXINFO* lpMMI);
+    afx_msg void OnDestroy();
+    afx_msg void OnInitMenuPopup(CMenu* pPopupMenu, UINT nIndex, BOOL bSysMenu);
+    afx_msg void OnDropFiles(HDROP hDropInfo);
+    afx_msg void OnClipboardUpdate();
+    afx_msg LRESULT OnDpiChanged(WPARAM wParam, LPARAM lParam);
+    afx_msg LRESULT OnAppRefresh(WPARAM wParam, LPARAM lParam);
+    afx_msg LRESULT OnPalettePick(WPARAM wParam, LPARAM lParam);
+
+    // 파일
+    afx_msg void OnFileNew();
+    afx_msg void OnFileOpen();
+    afx_msg void OnFileSave();
+    afx_msg void OnFileSaveAs();
+    afx_msg void OnFileExit();
+    // 편집
+    afx_msg void OnEditUndo();
+    afx_msg void OnEditRedo();
+    afx_msg void OnEditCut();
+    afx_msg void OnEditCopy();
+    afx_msg void OnEditPaste();
+    afx_msg void OnEditDelete();
+    afx_msg void OnEditSelectAll();
+    // 이미지
+    afx_msg void OnImageCrop();
+    afx_msg void OnImageResize();
+    afx_msg void OnImageTransform(UINT nID);
+    // 도구, 색
+    afx_msg void OnToolCommand(UINT nID);
+    afx_msg void OnBrushCommand(UINT nID);
+    afx_msg void OnShapeCommand(UINT nID);
+    afx_msg void OnSizeCommand(UINT nID);
+    afx_msg void OnOutlineFillCommand(UINT nID);
+    afx_msg void OnColorSlot(UINT nID);
+    afx_msg void OnSwapColors();
+    afx_msg void OnEditColors();
+    afx_msg void OnTextFont();
+    // 보기
+    afx_msg void OnZoomIn();
+    afx_msg void OnZoomOut();
+    afx_msg void OnZoom100();
+    afx_msg void OnZoomFit();
+    afx_msg void OnViewGrid();
+    afx_msg void OnHelpAbout();
     DECLARE_MESSAGE_MAP()
 
 private:
-    enum class Tool { None, Brush };
-    static const int kCanvasTop = 0;
+    int S(int value) const { return MulDiv(value, m_dpi, 96); }
+    void ApplyDpi();
+    void LayoutChildren();
+    void Refresh(WPARAM flags);
+    void UpdateTitle();
+    void UpdateStatus();
 
-    HICON m_hIcon = nullptr;
-    CImage m_canvas; // 도화지
+    bool IsCommandEnabled(UINT id) const;
+    bool IsCommandChecked(UINT id) const;
 
-	Tool m_tool = Tool::None;
-	bool m_drawing = false;
-    CPoint m_prev;
-	COLORREF m_color = RGB(0, 0, 0);
-	int m_width = 3;
+    void SetTool(Tool tool);
+    bool ConfirmDiscard();
+    bool SaveTo(const CString& path);
+    bool OpenFile(const CString& path);
+    void AddCustomColor(COLORREF color);
+    HICON CreateAppIcon(int size);
+
+    PaintDocument m_doc;
+    PaintState m_state;
+    CToolRibbon m_ribbon;
+    CCanvasView m_canvas;
+    CStatusPanel m_status;
+
+    HACCEL m_accel = nullptr;
+    HICON m_iconBig = nullptr;
+    HICON m_iconSmall = nullptr;
+    int m_dpi = 96;
 };

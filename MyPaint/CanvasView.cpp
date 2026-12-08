@@ -1,0 +1,1543 @@
+#include "pch.h"
+#include "CanvasView.h"
+#include "PaintDocument.h"
+#include "Shapes.h"
+#include "Resource.h"
+
+#ifdef _DEBUG
+#define new DEBUG_NEW
+#endif
+
+namespace
+{
+const double kZoomLevels[] = { 0.125, 0.25, 0.5, 0.75, 1.0, 1.5, 2.0, 3.0, 4.0, 6.0, 8.0, 12.0, 16.0 };
+constexpr double kMinZoom = 0.05;
+constexpr double kMaxZoom = 16.0;
+constexpr UINT_PTR kAirbrushTimer = 1;
+
+const COLORREF kBackground = RGB(226, 231, 238);
+const COLORREF kShadow = RGB(196, 203, 213);
+
+void DrawPixelLine(CDC& dc, CPoint a, CPoint b, COLORREF color)
+{
+    CPen pen(PS_SOLID, 1, color);
+    CPen* old = dc.SelectObject(&pen);
+    dc.MoveTo(a);
+    dc.LineTo(b);
+    dc.SelectObject(old);
+    dc.SetPixelV(b, color);   // LineTo가 빼먹는 끝점
+}
+
+// 끝이 각진 굵은 선 (연필, 지우개)
+void DrawSquareLine(CDC& dc, CPoint a, CPoint b, int width, COLORREF color)
+{
+    if (width <= 1)
+    {
+        DrawPixelLine(dc, a, b, color);
+        return;
+    }
+
+    LOGBRUSH lb{ BS_SOLID, color, 0 };
+    CPen pen(PS_GEOMETRIC | PS_SOLID | PS_ENDCAP_SQUARE | PS_JOIN_MITER, width, &lb);
+    CPen* old = dc.SelectObject(&pen);
+    dc.MoveTo(a);
+    dc.LineTo(b);
+    dc.SelectObject(old);
+
+    // 길이가 0인 선은 GDI가 그리지 않으므로 끝점에 사각형을 찍는다.
+    const int half = width / 2;
+    dc.FillSolidRect(b.x - half, b.y - half, width, width, color);
+}
+
+// 끝이 둥근 굵은 선 (브러시)
+void DrawRoundLine(CDC& dc, CPoint a, CPoint b, int width, COLORREF color)
+{
+    if (width <= 1)
+    {
+        DrawPixelLine(dc, a, b, color);
+        return;
+    }
+
+    LOGBRUSH lb{ BS_SOLID, color, 0 };
+    CPen pen(PS_GEOMETRIC | PS_SOLID | PS_ENDCAP_ROUND | PS_JOIN_ROUND, width, &lb);
+    CPen* oldPen = dc.SelectObject(&pen);
+    dc.MoveTo(a);
+    dc.LineTo(b);
+
+    CBrush brush(color);
+    CBrush* oldBrush = dc.SelectObject(&brush);
+    dc.SelectStockObject(NULL_PEN);
+    const int half = width / 2;
+    dc.Ellipse(b.x - half, b.y - half, b.x - half + width + 1, b.y - half + width + 1);
+    dc.SelectObject(oldBrush);
+    dc.SelectObject(oldPen);
+}
+
+// 45도로 기울어진 납작한 펜촉 (캘리그라피 펜)
+void DrawCalligraphy(CDC& dc, CPoint a, CPoint b, int nib, COLORREF color)
+{
+    const int d = (std::max)(1, static_cast<int>(std::lround(nib * 0.35)));
+    const CPoint v(d, -d);
+    const CPoint points[] = { a + v, b + v, b - v, a - v };
+
+    CPen pen(PS_SOLID, 1, color);
+    CBrush brush(color);
+    CPen* oldPen = dc.SelectObject(&pen);
+    CBrush* oldBrush = dc.SelectObject(&brush);
+    dc.Polygon(points, 4);
+    dc.SelectObject(oldBrush);
+    dc.SelectObject(oldPen);
+}
+
+void DrawDashedRect(CDC& dc, const CRect& rect)
+{
+    CPen solid(PS_SOLID, 1, RGB(255, 255, 255));
+    CPen dotted(PS_DOT, 1, RGB(0, 90, 200));
+    CGdiObject* oldBrush = dc.SelectStockObject(NULL_BRUSH);
+    CPen* oldPen = dc.SelectObject(&solid);
+    dc.Rectangle(rect);
+    dc.SelectObject(&dotted);
+    dc.SetBkMode(TRANSPARENT);
+    dc.Rectangle(rect);
+    dc.SelectObject(oldPen);
+    dc.SelectObject(oldBrush);
+}
+
+CRect NormalizedRect(CPoint a, CPoint b)
+{
+    return CRect((std::min)(a.x, b.x), (std::min)(a.y, b.y), (std::max)(a.x, b.x), (std::max)(a.y, b.y));
+}
+}
+
+BEGIN_MESSAGE_MAP(CCanvasView, CWnd)
+    ON_WM_PAINT()
+    ON_WM_ERASEBKGND()
+    ON_WM_SIZE()
+    ON_WM_HSCROLL()
+    ON_WM_VSCROLL()
+    ON_WM_MOUSEWHEEL()
+    ON_WM_MOUSEHWHEEL()
+    ON_WM_LBUTTONDOWN()
+    ON_WM_LBUTTONUP()
+    ON_WM_RBUTTONDOWN()
+    ON_WM_RBUTTONUP()
+    ON_WM_MOUSEMOVE()
+    ON_WM_MOUSELEAVE()
+    ON_WM_SETCURSOR()
+    ON_WM_CAPTURECHANGED()
+    ON_WM_TIMER()
+    ON_WM_KEYDOWN()
+    ON_WM_GETDLGCODE()
+    ON_WM_CTLCOLOR()
+    ON_EN_CHANGE(IDC_TEXT_EDIT, &CCanvasView::OnTextChanged)
+END_MESSAGE_MAP()
+
+BOOL CCanvasView::Create(CWnd* parent, UINT id, PaintDocument* doc, PaintState* state)
+{
+    m_doc = doc;
+    m_state = state;
+    LPCTSTR className = AfxRegisterWndClass(0, ::LoadCursor(nullptr, IDC_ARROW), nullptr);
+    return CWnd::Create(className, _T("Canvas"),
+        WS_CHILD | WS_VISIBLE | WS_CLIPCHILDREN | WS_HSCROLL | WS_VSCROLL,
+        CRect(0, 0, 0, 0), parent, id);
+}
+
+void CCanvasView::SetDpi(int dpi)
+{
+    m_dpi = dpi;
+    UpdateScrollBars();
+    Invalidate(FALSE);
+}
+
+// ---------------------------------------------------------------------------
+// 좌표 변환
+
+int CCanvasView::ScaledWidth() const
+{
+    return (std::max)(1, static_cast<int>(std::lround(m_doc->Width() * Zoom())));
+}
+
+int CCanvasView::ScaledHeight() const
+{
+    return (std::max)(1, static_cast<int>(std::lround(m_doc->Height() * Zoom())));
+}
+
+CPoint CCanvasView::Origin() const
+{
+    // 도화지가 창보다 작으면 가운데에 놓고, 크면 스크롤 위치를 따른다.
+    CRect client;
+    GetClientRect(&client);
+    const int w = ScaledWidth();
+    const int h = ScaledHeight();
+    const int m = Margin();
+    const int x = (w + 2 * m <= client.Width()) ? (client.Width() - w) / 2 : m - m_scrollX;
+    const int y = (h + 2 * m <= client.Height()) ? (client.Height() - h) / 2 : m - m_scrollY;
+    return CPoint(x, y);
+}
+
+CPoint CCanvasView::ViewToImage(CPoint view) const
+{
+    const CPoint o = Origin();
+    return CPoint(static_cast<int>(std::floor((view.x - o.x) / Zoom())),
+        static_cast<int>(std::floor((view.y - o.y) / Zoom())));
+}
+
+CPoint CCanvasView::ImageToView(CPoint image) const
+{
+    const CPoint o = Origin();
+    return CPoint(o.x + static_cast<int>(std::lround(image.x * Zoom())),
+        o.y + static_cast<int>(std::lround(image.y * Zoom())));
+}
+
+CRect CCanvasView::ImageToView(const CRect& image) const
+{
+    return CRect(ImageToView(image.TopLeft()), ImageToView(image.BottomRight()));
+}
+
+CRect CCanvasView::CanvasViewRect() const
+{
+    const CPoint o = Origin();
+    return CRect(o.x, o.y, o.x + ScaledWidth(), o.y + ScaledHeight());
+}
+
+bool CCanvasView::InsideImage(CPoint image) const
+{
+    return image.x >= 0 && image.y >= 0 && image.x < m_doc->Width() && image.y < m_doc->Height();
+}
+
+// ---------------------------------------------------------------------------
+// 스크롤, 확대/축소
+
+void CCanvasView::UpdateScrollBars()
+{
+    if (m_updatingScroll || !GetSafeHwnd())
+        return;
+    m_updatingScroll = true;
+
+    // 스크롤 막대가 나타나거나 사라지면 클라이언트 크기가 바뀌므로 두 번 계산한다.
+    for (int pass = 0; pass < 2; ++pass)
+    {
+        CRect client;
+        GetClientRect(&client);
+        const int contentW = ScaledWidth() + 2 * Margin();
+        const int contentH = ScaledHeight() + 2 * Margin();
+        m_scrollX = std::clamp(m_scrollX, 0, (std::max)(0, contentW - client.Width()));
+        m_scrollY = std::clamp(m_scrollY, 0, (std::max)(0, contentH - client.Height()));
+
+        SCROLLINFO si{ sizeof(si) };
+        si.fMask = SIF_RANGE | SIF_PAGE | SIF_POS;
+        si.nMin = 0;
+        si.nMax = contentW - 1;
+        si.nPage = static_cast<UINT>((std::max)(0, client.Width()));
+        si.nPos = m_scrollX;
+        SetScrollInfo(SB_HORZ, &si, TRUE);
+
+        si.nMax = contentH - 1;
+        si.nPage = static_cast<UINT>((std::max)(0, client.Height()));
+        si.nPos = m_scrollY;
+        SetScrollInfo(SB_VERT, &si, TRUE);
+    }
+    m_updatingScroll = false;
+}
+
+void CCanvasView::ScrollTo(int x, int y)
+{
+    m_scrollX = x;
+    m_scrollY = y;
+    UpdateScrollBars();
+    PositionTextEdit();
+    Invalidate(FALSE);
+}
+
+void CCanvasView::ZoomAt(double zoom, CPoint anchor)
+{
+    zoom = std::clamp(zoom, kMinZoom, kMaxZoom);
+    const double old = Zoom();
+    if (std::abs(zoom - old) < 1e-9)
+        return;
+
+    CommitText();
+
+    // anchor 아래의 이미지 점이 확대 후에도 같은 화면 위치에 오도록 스크롤을 맞춘다.
+    const CPoint o = Origin();
+    const double ix = (anchor.x - o.x) / old;
+    const double iy = (anchor.y - o.y) / old;
+    m_state->zoom = zoom;
+    m_scrollX = static_cast<int>(std::lround(Margin() + ix * zoom - anchor.x));
+    m_scrollY = static_cast<int>(std::lround(Margin() + iy * zoom - anchor.y));
+
+    UpdateScrollBars();
+    Invalidate(FALSE);
+    Notify(kRefreshStatus);
+}
+
+void CCanvasView::ZoomStep(bool zoomIn, CPoint anchor)
+{
+    const double z = Zoom();
+    double next = z;
+    if (zoomIn)
+    {
+        for (double level : kZoomLevels)
+        {
+            if (level > z * 1.0001)
+            {
+                next = level;
+                break;
+            }
+        }
+    }
+    else
+    {
+        for (double level : kZoomLevels)
+        {
+            if (level < z * 0.9999)
+                next = level;
+        }
+    }
+    ZoomAt(next, anchor);
+}
+
+void CCanvasView::ZoomIn()
+{
+    CRect client;
+    GetClientRect(&client);
+    ZoomStep(true, client.CenterPoint());
+}
+
+void CCanvasView::ZoomOut()
+{
+    CRect client;
+    GetClientRect(&client);
+    ZoomStep(false, client.CenterPoint());
+}
+
+void CCanvasView::ZoomTo(double zoom)
+{
+    CRect client;
+    GetClientRect(&client);
+    ZoomAt(zoom, client.CenterPoint());
+}
+
+void CCanvasView::ZoomToFit()
+{
+    // 스크롤 막대가 사라진 뒤의 크기를 기준으로 계산한다.
+    CRect window;
+    GetWindowRect(&window);
+    const double zx = static_cast<double>(window.Width() - 2 * Margin()) / m_doc->Width();
+    const double zy = static_cast<double>(window.Height() - 2 * Margin()) / m_doc->Height();
+    CommitText();
+    m_state->zoom = std::clamp((std::min)(zx, zy), kMinZoom, kMaxZoom);
+    m_scrollX = m_scrollY = 0;
+    UpdateScrollBars();
+    Invalidate(FALSE);
+    Notify(kRefreshStatus);
+}
+
+void CCanvasView::OnHScroll(UINT nSBCode, UINT /*nPos*/, CScrollBar* /*pScrollBar*/)
+{
+    SCROLLINFO si{ sizeof(si), SIF_ALL };
+    GetScrollInfo(SB_HORZ, &si);
+    int pos = m_scrollX;
+    switch (nSBCode)
+    {
+    case SB_LINELEFT:      pos -= S(20); break;
+    case SB_LINERIGHT:     pos += S(20); break;
+    case SB_PAGELEFT:      pos -= static_cast<int>(si.nPage); break;
+    case SB_PAGERIGHT:     pos += static_cast<int>(si.nPage); break;
+    case SB_THUMBTRACK:
+    case SB_THUMBPOSITION: pos = si.nTrackPos; break;
+    case SB_LEFT:          pos = 0; break;
+    case SB_RIGHT:         pos = si.nMax; break;
+    default: return;
+    }
+    ScrollTo(pos, m_scrollY);
+}
+
+void CCanvasView::OnVScroll(UINT nSBCode, UINT /*nPos*/, CScrollBar* /*pScrollBar*/)
+{
+    SCROLLINFO si{ sizeof(si), SIF_ALL };
+    GetScrollInfo(SB_VERT, &si);
+    int pos = m_scrollY;
+    switch (nSBCode)
+    {
+    case SB_LINEUP:        pos -= S(20); break;
+    case SB_LINEDOWN:      pos += S(20); break;
+    case SB_PAGEUP:        pos -= static_cast<int>(si.nPage); break;
+    case SB_PAGEDOWN:      pos += static_cast<int>(si.nPage); break;
+    case SB_THUMBTRACK:
+    case SB_THUMBPOSITION: pos = si.nTrackPos; break;
+    case SB_TOP:           pos = 0; break;
+    case SB_BOTTOM:        pos = si.nMax; break;
+    default: return;
+    }
+    ScrollTo(m_scrollX, pos);
+}
+
+BOOL CCanvasView::OnMouseWheel(UINT nFlags, short zDelta, CPoint pt)
+{
+    if (nFlags & MK_CONTROL)
+    {
+        ScreenToClient(&pt);
+        ZoomStep(zDelta > 0, pt);
+    }
+    else if (nFlags & MK_SHIFT)
+    {
+        ScrollTo(m_scrollX - zDelta * S(60) / WHEEL_DELTA, m_scrollY);
+    }
+    else
+    {
+        ScrollTo(m_scrollX, m_scrollY - zDelta * S(60) / WHEEL_DELTA);
+    }
+    return TRUE;
+}
+
+void CCanvasView::OnMouseHWheel(UINT /*nFlags*/, short zDelta, CPoint /*pt*/)
+{
+    ScrollTo(m_scrollX + zDelta * S(60) / WHEEL_DELTA, m_scrollY);
+}
+
+void CCanvasView::OnSize(UINT nType, int cx, int cy)
+{
+    CWnd::OnSize(nType, cx, cy);
+    UpdateScrollBars();
+    PositionTextEdit();
+    Invalidate(FALSE);
+}
+
+// ---------------------------------------------------------------------------
+// 그리기
+
+BOOL CCanvasView::OnEraseBkgnd(CDC* /*pDC*/)
+{
+    return TRUE;   // OnPaint에서 이중 버퍼로 전부 그린다.
+}
+
+void CCanvasView::OnPaint()
+{
+    CPaintDC paintDC(this);
+    CRect client;
+    GetClientRect(&client);
+    if (client.IsRectEmpty())
+        return;
+
+    CDC dc;
+    dc.CreateCompatibleDC(&paintDC);
+    CBitmap buffer;
+    buffer.CreateCompatibleBitmap(&paintDC, client.Width(), client.Height());
+    CBitmap* oldBitmap = dc.SelectObject(&buffer);
+
+    dc.FillSolidRect(client, kBackground);
+
+    const CRect canvasRect = CanvasViewRect();
+    CRect shadow = canvasRect;
+    shadow.OffsetRect(S(3), S(3));
+    dc.FillSolidRect(shadow, kShadow);
+
+    // 화면에 보이는 부분만 원본에서 잘라 확대해 그린다.
+    CImage& image = m_doc->Image();
+    const double z = Zoom();
+    const CPoint o = Origin();
+    const int ix0 = (std::max)(0, static_cast<int>(std::floor((client.left - o.x) / z)));
+    const int iy0 = (std::max)(0, static_cast<int>(std::floor((client.top - o.y) / z)));
+    const int ix1 = (std::min)(m_doc->Width(), static_cast<int>(std::ceil((client.right - o.x) / z)));
+    const int iy1 = (std::min)(m_doc->Height(), static_cast<int>(std::ceil((client.bottom - o.y) / z)));
+    if (ix1 > ix0 && iy1 > iy0)
+    {
+        const CRect dest(ImageToView(CPoint(ix0, iy0)), ImageToView(CPoint(ix1, iy1)));
+        if (z < 1.0)
+        {
+            dc.SetStretchBltMode(HALFTONE);
+            SetBrushOrgEx(dc, 0, 0, nullptr);
+        }
+        else
+        {
+            dc.SetStretchBltMode(COLORONCOLOR);
+        }
+        image.StretchBlt(dc, dest, CRect(ix0, iy0, ix1, iy1), SRCCOPY);
+
+        // 눈금선 (400% 이상에서만)
+        if (m_state->showGrid && z >= 4.0)
+        {
+            CPen gridPen(PS_SOLID, 1, RGB(205, 205, 205));
+            CPen* oldPen = dc.SelectObject(&gridPen);
+            for (int x = ix0; x <= ix1; ++x)
+            {
+                const int vx = ImageToView(CPoint(x, 0)).x;
+                dc.MoveTo(vx, dest.top);
+                dc.LineTo(vx, dest.bottom);
+            }
+            for (int y = iy0; y <= iy1; ++y)
+            {
+                const int vy = ImageToView(CPoint(0, y)).y;
+                dc.MoveTo(dest.left, vy);
+                dc.LineTo(dest.right, vy);
+            }
+            dc.SelectObject(oldPen);
+        }
+    }
+
+    DrawOverlays(dc);
+
+    paintDC.BitBlt(0, 0, client.Width(), client.Height(), &dc, 0, 0, SRCCOPY);
+    dc.SelectObject(oldBitmap);
+}
+
+void CCanvasView::DrawOverlays(CDC& dc)
+{
+    const CRect canvasRect = CanvasViewRect();
+
+    // 떠 있는 선택 영역 (도화지 밖은 잘라서 보여 준다)
+    if (m_float)
+    {
+        const CRect dest = ImageToView(m_selRect);
+        dc.SaveDC();
+        dc.IntersectClipRect(canvasRect);
+        dc.SetStretchBltMode(Zoom() < 1.0 ? HALFTONE : COLORONCOLOR);
+        SetBrushOrgEx(dc, 0, 0, nullptr);
+        m_float->StretchBlt(dc, dest, CRect(0, 0, m_float->GetWidth(), m_float->GetHeight()), SRCCOPY);
+        dc.RestoreDC(-1);
+    }
+
+    if (m_hasSelection || m_action == Action::Selecting)
+    {
+        CRect r = ImageToView(m_selRect);
+        r.InflateRect(1, 1);
+        DrawDashedRect(dc, r);
+    }
+
+    if (IsTextEditing())
+    {
+        CRect r = ImageToView(m_textRect);
+        r.InflateRect(2, 2);
+        DrawDashedRect(dc, r);
+    }
+
+    // 캔버스 크기 조절 핸들
+    if (m_action == Action::ResizeCanvas)
+    {
+        const CPoint o = Origin();
+        CRect preview(o, CSize(static_cast<int>(std::lround(m_resizeSize.cx * Zoom())),
+            static_cast<int>(std::lround(m_resizeSize.cy * Zoom()))));
+        DrawDashedRect(dc, preview);
+    }
+    else
+    {
+        CPen pen(PS_SOLID, 1, RGB(90, 90, 90));
+        CBrush brush(RGB(255, 255, 255));
+        CPen* oldPen = dc.SelectObject(&pen);
+        CBrush* oldBrush = dc.SelectObject(&brush);
+        for (Handle h : { Handle::Right, Handle::Bottom, Handle::Corner })
+            dc.Rectangle(HandleRect(h));
+        dc.SelectObject(oldBrush);
+        dc.SelectObject(oldPen);
+    }
+
+    // 지우개 크기 표시
+    const CRect eraser = EraserViewRect();
+    if (!eraser.IsRectEmpty())
+    {
+        CPen pen(PS_SOLID, 1, RGB(0, 0, 0));
+        CPen* oldPen = dc.SelectObject(&pen);
+        CGdiObject* oldBrush = dc.SelectStockObject(NULL_BRUSH);
+        dc.Rectangle(eraser);
+        dc.SelectObject(oldBrush);
+        dc.SelectObject(oldPen);
+    }
+}
+
+CRect CCanvasView::HandleRect(Handle handle) const
+{
+    const CRect c = CanvasViewRect();
+    const int half = S(3);
+    CPoint center;
+    switch (handle)
+    {
+    case Handle::Right:  center = CPoint(c.right + half + 1, (c.top + c.bottom) / 2); break;
+    case Handle::Bottom: center = CPoint((c.left + c.right) / 2, c.bottom + half + 1); break;
+    case Handle::Corner: center = CPoint(c.right + half + 1, c.bottom + half + 1); break;
+    default: return CRect();
+    }
+    return CRect(center.x - half, center.y - half, center.x + half + 1, center.y + half + 1);
+}
+
+CCanvasView::Handle CCanvasView::HitHandle(CPoint view) const
+{
+    for (Handle h : { Handle::Corner, Handle::Right, Handle::Bottom })
+    {
+        CRect r = HandleRect(h);
+        r.InflateRect(S(3), S(3));
+        if (r.PtInRect(view))
+            return h;
+    }
+    return Handle::None;
+}
+
+CRect CCanvasView::EraserViewRect() const
+{
+    if (!m_mouseInside || m_state->tool != Tool::Eraser || m_action == Action::ResizeCanvas)
+        return CRect();
+    const int size = m_state->EraserSize();
+    const CPoint tl(m_hoverImage.x - size / 2, m_hoverImage.y - size / 2);
+    return ImageToView(CRect(tl, CSize(size, size)));
+}
+
+void CCanvasView::InvalidateImageRect(const CRect& imageRect)
+{
+    CRect r = ImageToView(imageRect);
+    r.InflateRect(2, 2);
+    InvalidateRect(r, FALSE);
+}
+
+void CCanvasView::Notify(WPARAM flags)
+{
+    if (CWnd* parent = GetParent())
+        parent->SendMessage(WM_APP_REFRESH, flags);
+}
+
+// ---------------------------------------------------------------------------
+// 마우스
+
+void CCanvasView::OnLButtonDown(UINT /*nFlags*/, CPoint point)
+{
+    BeginAction(point, 1);
+}
+
+void CCanvasView::OnRButtonDown(UINT /*nFlags*/, CPoint point)
+{
+    BeginAction(point, 2);
+}
+
+void CCanvasView::OnLButtonUp(UINT /*nFlags*/, CPoint /*point*/)
+{
+    if (m_action != Action::None && m_button == 1)
+        FinishAction();
+}
+
+void CCanvasView::OnRButtonUp(UINT /*nFlags*/, CPoint point)
+{
+    if (m_action != Action::None)
+    {
+        if (m_button == 2)
+            FinishAction();
+        return;
+    }
+    if (m_state->tool == Tool::Select)
+        ShowContextMenu(point);
+}
+
+void CCanvasView::BeginAction(CPoint point, int button)
+{
+    SetFocus();
+
+    if (m_action != Action::None)
+    {
+        // 그리는 도중 다른 버튼을 누르면 취소 (그림판과 같은 동작)
+        if (button != m_button)
+            CancelAction();
+        return;
+    }
+
+    if (button == 1)
+    {
+        const Handle handle = HitHandle(point);
+        if (handle != Handle::None)
+        {
+            CommitPending();
+            m_handle = handle;
+            m_resizeSize = CSize(m_doc->Width(), m_doc->Height());
+            StartCapture(Action::ResizeCanvas, button);
+            Invalidate(FALSE);
+            return;
+        }
+    }
+
+    const CPoint image = ViewToImage(point);
+
+    // 텍스트 편집 중 바깥을 누르면 확정만 한다.
+    if (IsTextEditing())
+    {
+        CommitText();
+        if (m_state->tool == Tool::Text)
+            return;
+    }
+
+    switch (m_state->tool)
+    {
+    case Tool::Select:
+        if (button == 1)
+            BeginSelect(image);
+        break;
+    case Tool::Pencil:
+    case Tool::Brush:
+    case Tool::Eraser:
+        BeginFreehand(image, button);
+        break;
+    case Tool::Shape:
+        BeginShape(image, button);
+        break;
+    case Tool::Fill:
+        FillAt(image, button);
+        break;
+    case Tool::Picker:
+        PickColor(image, button);
+        break;
+    case Tool::Text:
+        if (button == 1 && InsideImage(image))
+            BeginText(image);
+        break;
+    case Tool::Magnifier:
+        ZoomStep(button == 1, point);
+        break;
+    }
+}
+
+void CCanvasView::StartCapture(Action action, int button)
+{
+    m_action = action;
+    m_button = button;
+    SetCapture();
+}
+
+void CCanvasView::OnMouseMove(UINT /*nFlags*/, CPoint point)
+{
+    if (!m_trackingLeave)
+    {
+        TRACKMOUSEEVENT tme{ sizeof(tme), TME_LEAVE, m_hWnd, 0 };
+        m_trackingLeave = TrackMouseEvent(&tme) != FALSE;
+    }
+
+    const CRect oldEraser = EraserViewRect();
+    const CPoint image = ViewToImage(point);
+    m_mouseInside = true;
+    m_hoverImage = image;
+
+    if (m_state->tool == Tool::Eraser)
+    {
+        CRect r = oldEraser;
+        r.InflateRect(2, 2);
+        InvalidateRect(r, FALSE);
+        r = EraserViewRect();
+        r.InflateRect(2, 2);
+        InvalidateRect(r, FALSE);
+    }
+
+    switch (m_action)
+    {
+    case Action::Freehand:
+        StrokeSegment(m_last, image);
+        m_last = image;
+        break;
+
+    case Action::Shape:
+        UpdateShape(image);
+        break;
+
+    case Action::Selecting:
+    {
+        const CPoint c(std::clamp(static_cast<int>(image.x), 0, m_doc->Width()),
+            std::clamp(static_cast<int>(image.y), 0, m_doc->Height()));
+        m_selRect = NormalizedRect(m_selStart, c);
+        Invalidate(FALSE);
+        break;
+    }
+
+    case Action::MovingSelection:
+    {
+        const CSize size = m_selRect.Size();
+        m_selRect = CRect(CPoint(image.x - m_dragOffset.x, image.y - m_dragOffset.y), size);
+        Invalidate(FALSE);
+        break;
+    }
+
+    case Action::ResizeCanvas:
+    {
+        CSize size(m_doc->Width(), m_doc->Height());
+        if (m_handle == Handle::Right || m_handle == Handle::Corner)
+            size.cx = std::clamp(static_cast<int>(image.x), 1, ImageOps::kMaxImageSide);
+        if (m_handle == Handle::Bottom || m_handle == Handle::Corner)
+            size.cy = std::clamp(static_cast<int>(image.y), 1, ImageOps::kMaxImageSide);
+        m_resizeSize = size;
+        Invalidate(FALSE);
+        break;
+    }
+
+    default:
+        break;
+    }
+
+    Notify(kRefreshStatus);
+}
+
+void CCanvasView::OnMouseLeave()
+{
+    m_trackingLeave = false;
+    const CRect eraser = EraserViewRect();
+    m_mouseInside = false;
+    if (!eraser.IsRectEmpty())
+    {
+        CRect r = eraser;
+        r.InflateRect(2, 2);
+        InvalidateRect(r, FALSE);
+    }
+    Notify(kRefreshStatus);
+}
+
+BOOL CCanvasView::OnSetCursor(CWnd* pWnd, UINT nHitTest, UINT message)
+{
+    if (nHitTest != HTCLIENT)
+        return CWnd::OnSetCursor(pWnd, nHitTest, message);
+
+    CPoint point;
+    GetCursorPos(&point);
+    ScreenToClient(&point);
+
+    LPCTSTR cursor = IDC_CROSS;
+    switch (HitHandle(point))
+    {
+    case Handle::Right:  cursor = IDC_SIZEWE; break;
+    case Handle::Bottom: cursor = IDC_SIZENS; break;
+    case Handle::Corner: cursor = IDC_SIZENWSE; break;
+    default:
+    {
+        const CPoint image = ViewToImage(point);
+        switch (m_state->tool)
+        {
+        case Tool::Select:
+            cursor = (m_hasSelection && m_selRect.PtInRect(image)) ? IDC_SIZEALL : IDC_CROSS;
+            break;
+        case Tool::Text:
+            cursor = IDC_IBEAM;
+            break;
+        case Tool::Eraser:
+            // 도화지 위에서는 지우개 사각형만 보여 준다.
+            cursor = InsideImage(image) ? nullptr : IDC_ARROW;
+            break;
+        default:
+            break;
+        }
+        break;
+    }
+    }
+
+    ::SetCursor(cursor ? ::LoadCursor(nullptr, cursor) : nullptr);
+    return TRUE;
+}
+
+void CCanvasView::OnCaptureChanged(CWnd* pWnd)
+{
+    // Alt+Tab 등으로 마우스 캡처를 잃으면 진행 중인 작업을 그대로 마무리한다.
+    if (m_action != Action::None)
+        FinishAction();
+    CWnd::OnCaptureChanged(pWnd);
+}
+
+void CCanvasView::FinishAction()
+{
+    const Action action = m_action;
+    m_action = Action::None;   // ReleaseCapture → OnCaptureChanged 재진입 방지
+    KillTimer(kAirbrushTimer);
+    if (GetCapture() == this)
+        ReleaseCapture();
+
+    switch (action)
+    {
+    case Action::Shape:
+        if (m_shapeStart == m_shapeEnd)
+            m_doc->DiscardLastUndo();   // 드래그 없이 클릭만 했으면 기록을 남기지 않는다.
+        break;
+
+    case Action::Selecting:
+        m_hasSelection = m_selRect.Width() > 0 && m_selRect.Height() > 0;
+        break;
+
+    case Action::ResizeCanvas:
+        if (m_resizeSize != CSize(m_doc->Width(), m_doc->Height()))
+        {
+            ImageOps::ImagePtr resized = ImageOps::ResizeCanvas(m_doc->Image(),
+                m_resizeSize.cx, m_resizeSize.cy, ImageOps::kWhite);
+            if (resized)
+            {
+                m_doc->PushUndo();
+                m_doc->ReplaceImage(std::move(resized));
+                UpdateScrollBars();
+            }
+        }
+        break;
+
+    default:
+        break;
+    }
+
+    Invalidate(FALSE);
+    Notify(kRefreshAll);
+}
+
+void CCanvasView::CancelAction()
+{
+    const Action action = m_action;
+    m_action = Action::None;
+    KillTimer(kAirbrushTimer);
+    if (GetCapture() == this)
+        ReleaseCapture();
+
+    switch (action)
+    {
+    case Action::Freehand:
+    case Action::Shape:
+        m_doc->DiscardLastUndo();
+        break;
+    case Action::Selecting:
+        m_hasSelection = false;
+        break;
+    case Action::MovingSelection:
+        m_selRect = CRect(m_moveOrigin, m_selRect.Size());
+        break;
+    default:
+        break;
+    }
+
+    Invalidate(FALSE);
+    Notify(kRefreshAll);
+}
+
+void CCanvasView::OnTimer(UINT_PTR nIDEvent)
+{
+    if (nIDEvent == kAirbrushTimer && m_action == Action::Freehand)
+    {
+        Spray(m_last);   // 마우스를 멈추고 있어도 계속 뿌린다.
+        return;
+    }
+    CWnd::OnTimer(nIDEvent);
+}
+
+// ---------------------------------------------------------------------------
+// 자유 그리기 (연필, 브러시, 지우개)
+
+void CCanvasView::BeginFreehand(CPoint image, int button)
+{
+    m_doc->PushUndo();
+    if (m_state->tool == Tool::Eraser)
+        m_strokeColor = m_state->color2;
+    else
+        m_strokeColor = (button == 1) ? m_state->color1 : m_state->color2;
+
+    m_last = image;
+    StartCapture(Action::Freehand, button);
+    StrokeSegment(image, image);
+
+    if (m_state->tool == Tool::Brush && m_state->brush == BrushKind::Airbrush)
+        SetTimer(kAirbrushTimer, 30, nullptr);
+
+    Notify(kRefreshAll);
+}
+
+void CCanvasView::StrokeSegment(CPoint a, CPoint b)
+{
+    if (m_state->tool == Tool::Brush && m_state->brush == BrushKind::Airbrush)
+    {
+        Spray(b);
+        return;
+    }
+
+    const int width = m_state->StrokeWidth();
+    int reach = width;
+    {
+        CImageDC hdc(m_doc->Image());
+        CDC* dc = CDC::FromHandle(hdc);
+        switch (m_state->tool)
+        {
+        case Tool::Pencil:
+            DrawSquareLine(*dc, a, b, width, m_strokeColor);
+            break;
+        case Tool::Eraser:
+            reach = m_state->EraserSize();
+            DrawSquareLine(*dc, a, b, reach, m_strokeColor);
+            break;
+        case Tool::Brush:
+            if (m_state->brush == BrushKind::Calligraphy)
+            {
+                reach = (std::max)(4, width * 3);
+                DrawCalligraphy(*dc, a, b, reach, m_strokeColor);
+            }
+            else
+            {
+                DrawRoundLine(*dc, a, b, width, m_strokeColor);
+            }
+            break;
+        default:
+            break;
+        }
+    }
+
+    CRect dirty = NormalizedRect(a, b);
+    dirty.InflateRect(reach + 2, reach + 2);
+    InvalidateImageRect(dirty);
+}
+
+void CCanvasView::Spray(CPoint center)
+{
+    CImage& image = m_doc->Image();
+    const int radius = (std::max)(4, m_state->StrokeWidth() * 3);
+    const int count = std::clamp(radius * radius / 6, 6, 400);
+    const uint32_t pixel = ImageOps::ToPixel(m_strokeColor);
+
+    std::uniform_real_distribution<double> angle(0.0, 6.283185307179586);
+    std::uniform_real_distribution<double> unit(0.0, 1.0);
+
+    GdiFlush();
+    for (int i = 0; i < count; ++i)
+    {
+        const double t = angle(m_rng);
+        const double r = radius * std::sqrt(unit(m_rng));   // 원 안에 고르게 분포
+        const int x = center.x + static_cast<int>(std::lround(r * std::cos(t)));
+        const int y = center.y + static_cast<int>(std::lround(r * std::sin(t)));
+        if (InsideImage(CPoint(x, y)))
+            ImageOps::Row(image, y)[x] = pixel;
+    }
+
+    CRect dirty(center, center);
+    dirty.InflateRect(radius + 2, radius + 2);
+    InvalidateImageRect(dirty);
+}
+
+// ---------------------------------------------------------------------------
+// 도형
+
+void CCanvasView::BeginShape(CPoint image, int button)
+{
+    m_doc->PushUndo();
+    m_shapeStart = m_shapeEnd = image;
+    StartCapture(Action::Shape, button);
+}
+
+void CCanvasView::UpdateShape(CPoint image)
+{
+    CPoint end = image;
+    if (GetKeyState(VK_SHIFT) < 0)
+        end = Shapes::Constrain(m_state->shape, m_shapeStart, image);
+    if (end == m_shapeEnd)
+        return;
+
+    m_shapeEnd = end;
+    m_doc->RestoreFromLastUndo();   // 직전 미리보기를 지우고 다시 그린다.
+    if (m_shapeStart != m_shapeEnd)
+        DrawShape(m_shapeStart, m_shapeEnd);
+    Invalidate(FALSE);
+}
+
+void CCanvasView::DrawShape(CPoint p0, CPoint p1)
+{
+    const ShapeKind kind = m_state->shape;
+    // 왼쪽 버튼: 윤곽선 = 색 1, 채우기 = 색 2 / 오른쪽 버튼은 반대
+    const COLORREF outlineColor = (m_button == 1) ? m_state->color1 : m_state->color2;
+    const COLORREF fillColor = (m_button == 1) ? m_state->color2 : m_state->color1;
+    const bool fill = m_state->fill && kind != ShapeKind::Line;
+    const bool outline = m_state->outline || !fill;
+    const int width = m_state->StrokeWidth();
+
+    CImageDC hdc(m_doc->Image());
+    CDC* dc = CDC::FromHandle(hdc);
+
+    CPen pen;
+    if (!outline)
+    {
+        pen.CreateStockObject(NULL_PEN);
+    }
+    else if (width <= 1)
+    {
+        pen.CreatePen(PS_SOLID, 1, outlineColor);
+    }
+    else
+    {
+        LOGBRUSH lb{ BS_SOLID, outlineColor, 0 };
+        const DWORD join = Shapes::UsesMiterJoin(kind) ? PS_JOIN_MITER : PS_JOIN_ROUND;
+        pen.CreatePen(PS_GEOMETRIC | PS_SOLID | PS_ENDCAP_ROUND | join, width, &lb);
+    }
+
+    CBrush brush;
+    if (fill)
+        brush.CreateSolidBrush(fillColor);
+    else
+        brush.CreateStockObject(NULL_BRUSH);
+
+    CPen* oldPen = dc->SelectObject(&pen);
+    CBrush* oldBrush = dc->SelectObject(&brush);
+    Shapes::Draw(*dc, kind, p0, p1);
+    dc->SelectObject(oldBrush);
+    dc->SelectObject(oldPen);
+}
+
+// ---------------------------------------------------------------------------
+// 채우기, 색 선택
+
+void CCanvasView::FillAt(CPoint image, int button)
+{
+    if (!InsideImage(image))
+        return;
+
+    m_doc->PushUndo();
+    const COLORREF color = (button == 1) ? m_state->color1 : m_state->color2;
+    if (!ImageOps::FloodFill(m_doc->Image(), image.x, image.y, color))
+    {
+        m_doc->DiscardLastUndo();   // 같은 색이라 바뀐 것이 없음
+        return;
+    }
+    Invalidate(FALSE);
+    Notify(kRefreshAll);
+}
+
+void CCanvasView::PickColor(CPoint image, int button)
+{
+    const COLORREF color = ImageOps::GetPixelColor(m_doc->Image(), image.x, image.y);
+    if (color == CLR_INVALID)
+        return;
+
+    (button == 1 ? m_state->color1 : m_state->color2) = color;
+    // 색을 고른 뒤 이전 도구로 돌아간다.
+    m_state->tool = (m_state->prevTool == Tool::Picker) ? Tool::Pencil : m_state->prevTool;
+    Notify(kRefreshAll);
+}
+
+// ---------------------------------------------------------------------------
+// 선택 영역
+
+void CCanvasView::BeginSelect(CPoint image)
+{
+    if (m_hasSelection && m_selRect.PtInRect(image))
+    {
+        if (!m_float)
+            Lift();
+        m_dragOffset = image - m_selRect.TopLeft();
+        m_moveOrigin = m_selRect.TopLeft();
+        StartCapture(Action::MovingSelection, 1);
+        return;
+    }
+
+    ClearSelection(true);
+    m_selStart = CPoint(std::clamp(static_cast<int>(image.x), 0, m_doc->Width()),
+        std::clamp(static_cast<int>(image.y), 0, m_doc->Height()));
+    m_selRect = CRect(m_selStart, m_selStart);
+    StartCapture(Action::Selecting, 1);
+}
+
+void CCanvasView::Lift()
+{
+    // 선택한 부분을 떼어 내고 원래 자리는 색 2로 채운다.
+    ImageOps::ImagePtr piece = ImageOps::CopyRect(m_doc->Image(), m_selRect, m_state->color2);
+    if (!piece)
+        return;
+    m_doc->PushUndo();
+    ImageOps::FillRect(m_doc->Image(), m_selRect, m_state->color2);
+    m_float = std::move(piece);
+    Notify(kRefreshAll);
+}
+
+CImage* CCanvasView::LiftSelection()
+{
+    if (!m_hasSelection)
+        return nullptr;
+    if (!m_float)
+        Lift();
+    return m_float.get();
+}
+
+void CCanvasView::ReplaceFloating(ImageOps::ImagePtr image)
+{
+    if (!image)
+        return;
+    m_float = std::move(image);
+    m_selRect = CRect(m_selRect.TopLeft(), CSize(m_float->GetWidth(), m_float->GetHeight()));
+    m_hasSelection = true;
+    Invalidate(FALSE);
+    Notify(kRefreshAll);
+}
+
+void CCanvasView::ClearSelection(bool commit)
+{
+    if (!m_hasSelection && !m_float)
+        return;
+
+    if (m_float && commit)
+        ImageOps::Blit(m_doc->Image(), *m_float, m_selRect.left, m_selRect.top);
+
+    m_float.reset();
+    m_hasSelection = false;
+    Invalidate(FALSE);
+    Notify(kRefreshAll);
+}
+
+void CCanvasView::SelectAll()
+{
+    CommitText();
+    ClearSelection(true);
+    m_selRect = CRect(0, 0, m_doc->Width(), m_doc->Height());
+    m_hasSelection = true;
+    Invalidate(FALSE);
+    Notify(kRefreshAll);
+}
+
+void CCanvasView::DeleteSelection()
+{
+    if (!m_hasSelection)
+        return;
+
+    if (m_float)
+    {
+        m_float.reset();   // 들어 올릴 때 이미 원래 자리를 채웠다.
+    }
+    else
+    {
+        m_doc->PushUndo();
+        ImageOps::FillRect(m_doc->Image(), m_selRect, m_state->color2);
+    }
+    m_hasSelection = false;
+    Invalidate(FALSE);
+    Notify(kRefreshAll);
+}
+
+bool CCanvasView::CopySelection()
+{
+    if (!m_hasSelection)
+        return false;
+
+    if (m_float)
+        return ImageOps::CopyToClipboard(m_hWnd, *m_float);
+
+    ImageOps::ImagePtr piece = ImageOps::CopyRect(m_doc->Image(), m_selRect, ImageOps::kWhite);
+    return piece && ImageOps::CopyToClipboard(m_hWnd, *piece);
+}
+
+bool CCanvasView::PasteImage(ImageOps::ImagePtr image)
+{
+    if (!image)
+        return false;
+
+    CommitText();
+    ClearSelection(true);
+
+    const int w = image->GetWidth();
+    const int h = image->GetHeight();
+
+    // 붙여넣을 그림이 도화지보다 크면 도화지를 늘린다.
+    m_doc->PushUndo();
+    if (w > m_doc->Width() || h > m_doc->Height())
+    {
+        ImageOps::ImagePtr larger = ImageOps::ResizeCanvas(m_doc->Image(),
+            (std::max)(w, m_doc->Width()), (std::max)(h, m_doc->Height()), ImageOps::kWhite);
+        if (!larger)
+        {
+            m_doc->DiscardLastUndo();
+            return false;
+        }
+        m_doc->ReplaceImage(std::move(larger));
+        UpdateScrollBars();
+    }
+
+    // 현재 보이는 영역의 왼쪽 위에 놓는다.
+    const CPoint visible = ViewToImage(CPoint(0, 0));
+    const CPoint topLeft(std::clamp(static_cast<int>(visible.x), 0, m_doc->Width() - w),
+        std::clamp(static_cast<int>(visible.y), 0, m_doc->Height() - h));
+
+    m_float = std::move(image);
+    m_selRect = CRect(topLeft, CSize(w, h));
+    m_hasSelection = true;
+    Invalidate(FALSE);
+    Notify(kRefreshAll);
+    return true;
+}
+
+bool CCanvasView::CropToSelection()
+{
+    if (!m_hasSelection)
+        return false;
+
+    ImageOps::ImagePtr cropped;
+    if (m_float)
+    {
+        cropped = std::move(m_float);   // Lift에서 이미 기록을 남겼다.
+    }
+    else
+    {
+        CRect area;
+        area.IntersectRect(m_selRect, CRect(0, 0, m_doc->Width(), m_doc->Height()));
+        cropped = ImageOps::CopyRect(m_doc->Image(), area, ImageOps::kWhite);
+        if (cropped)
+            m_doc->PushUndo();
+    }
+    if (!cropped)
+        return false;
+
+    m_doc->ReplaceImage(std::move(cropped));
+    m_hasSelection = false;
+    OnDocumentChanged(true);
+    Notify(kRefreshAll);
+    return true;
+}
+
+void CCanvasView::ShowContextMenu(CPoint view)
+{
+    const UINT selFlag = m_hasSelection ? MF_ENABLED : MF_GRAYED;
+    const UINT pasteFlag = ImageOps::ClipboardHasImage() ? MF_ENABLED : MF_GRAYED;
+
+    CMenu menu;
+    menu.CreatePopupMenu();
+    menu.AppendMenu(MF_STRING | selFlag, IDM_EDIT_CUT, _T("잘라내기(&T)"));
+    menu.AppendMenu(MF_STRING | selFlag, IDM_EDIT_COPY, _T("복사(&C)"));
+    menu.AppendMenu(MF_STRING | pasteFlag, IDM_EDIT_PASTE, _T("붙여넣기(&P)"));
+    menu.AppendMenu(MF_SEPARATOR);
+    menu.AppendMenu(MF_STRING, IDM_EDIT_SELECT_ALL, _T("모두 선택(&A)"));
+    menu.AppendMenu(MF_STRING | selFlag, IDM_EDIT_DELETE, _T("삭제(&D)"));
+    menu.AppendMenu(MF_STRING | selFlag, IDM_IMAGE_CROP, _T("자르기(&R)"));
+    menu.AppendMenu(MF_SEPARATOR);
+    menu.AppendMenu(MF_STRING, IDM_ROTATE_RIGHT, _T("오른쪽으로 90도 회전"));
+    menu.AppendMenu(MF_STRING, IDM_ROTATE_LEFT, _T("왼쪽으로 90도 회전"));
+    menu.AppendMenu(MF_STRING, IDM_FLIP_H, _T("가로로 대칭 이동"));
+    menu.AppendMenu(MF_STRING, IDM_FLIP_V, _T("세로로 대칭 이동"));
+    menu.AppendMenu(MF_STRING, IDM_IMAGE_INVERT, _T("색 반전"));
+
+    ClientToScreen(&view);
+    const UINT command = menu.TrackPopupMenu(TPM_LEFTALIGN | TPM_TOPALIGN | TPM_RETURNCMD | TPM_RIGHTBUTTON,
+        view.x, view.y, this);
+    if (command)
+        GetParent()->SendMessage(WM_COMMAND, MAKEWPARAM(command, 0), 0);
+}
+
+void CCanvasView::OnKeyDown(UINT nChar, UINT nRepCnt, UINT nFlags)
+{
+    // 방향키로 선택 영역을 1픽셀씩 옮긴다.
+    if (m_hasSelection && m_action == Action::None)
+    {
+        CPoint delta(0, 0);
+        switch (nChar)
+        {
+        case VK_LEFT:  delta.x = -1; break;
+        case VK_RIGHT: delta.x = 1; break;
+        case VK_UP:    delta.y = -1; break;
+        case VK_DOWN:  delta.y = 1; break;
+        default: break;
+        }
+        if (delta != CPoint(0, 0))
+        {
+            if (!m_float)
+                Lift();
+            m_selRect.OffsetRect(delta);
+            Invalidate(FALSE);
+            Notify(kRefreshStatus);
+            return;
+        }
+    }
+    CWnd::OnKeyDown(nChar, nRepCnt, nFlags);
+}
+
+UINT CCanvasView::OnGetDlgCode()
+{
+    return DLGC_WANTARROWS | DLGC_WANTCHARS;
+}
+
+// ---------------------------------------------------------------------------
+// 텍스트
+
+int CCanvasView::TextLineHeight()
+{
+    CClientDC dc(this);
+    CFont font;
+    font.CreateFontIndirect(&m_state->font);
+    CFont* old = dc.SelectObject(&font);
+    TEXTMETRIC tm{};
+    dc.GetTextMetrics(&tm);
+    dc.SelectObject(old);
+    return (std::max)(1L, tm.tmHeight);
+}
+
+void CCanvasView::BeginText(CPoint image)
+{
+    const int lineHeight = TextLineHeight();
+    m_textRect = CRect(image, CSize((std::max)(80, lineHeight * 5), lineHeight));
+    CreateTextEdit();
+    Invalidate(FALSE);
+    Notify(kRefreshAll);
+}
+
+void CCanvasView::CreateTextEdit()
+{
+    // 편집 창 글꼴은 확대 배율만큼 키워서 결과와 같은 크기로 보이게 한다.
+    LOGFONT lf = m_state->font;
+    lf.lfHeight = static_cast<LONG>(std::lround(lf.lfHeight * Zoom()));
+    if (lf.lfHeight == 0)
+        lf.lfHeight = -1;
+    m_editFont.DeleteObject();
+    m_editFont.CreateFontIndirect(&lf);
+
+    m_textEdit.Create(WS_CHILD | WS_VISIBLE | ES_MULTILINE | ES_AUTOHSCROLL | ES_AUTOVSCROLL | ES_WANTRETURN,
+        CRect(0, 0, 1, 1), this, IDC_TEXT_EDIT);
+    m_textEdit.SetFont(&m_editFont);
+    m_textEdit.SetMargins(0, 0);
+    PositionTextEdit();
+    m_textEdit.SetFocus();
+}
+
+void CCanvasView::PositionTextEdit()
+{
+    if (IsTextEditing())
+        m_textEdit.MoveWindow(ImageToView(m_textRect));
+}
+
+void CCanvasView::OnTextChanged()
+{
+    // 입력한 글자에 맞춰 상자 크기를 늘린다. 끝의 빈 줄도 세도록 공백을 붙인다.
+    CString text;
+    m_textEdit.GetWindowText(text);
+    text += _T(" ");
+
+    CClientDC dc(this);
+    CFont font;
+    font.CreateFontIndirect(&m_state->font);
+    CFont* old = dc.SelectObject(&font);
+    CRect measured(0, 0, 0, 0);
+    dc.DrawText(text, measured, DT_CALCRECT | DT_NOPREFIX | DT_EXPANDTABS);
+    dc.SelectObject(old);
+
+    const int lineHeight = TextLineHeight();
+    const int width = (std::max)((std::max)(80, lineHeight * 5), measured.Width() + lineHeight);
+    const int height = (std::max)(lineHeight, measured.Height());
+    m_textRect = CRect(m_textRect.TopLeft(), CSize(width, height));
+    PositionTextEdit();
+    Invalidate(FALSE);
+}
+
+bool CCanvasView::IsTextEditFocused() const
+{
+    return IsTextEditing() && ::GetFocus() == m_textEdit.GetSafeHwnd();
+}
+
+void CCanvasView::CommitText()
+{
+    if (!IsTextEditing())
+        return;
+
+    CString text;
+    m_textEdit.GetWindowText(text);
+    const CRect rect = m_textRect;
+    m_textEdit.DestroyWindow();
+    m_editFont.DeleteObject();
+
+    if (!text.IsEmpty())
+    {
+        m_doc->PushUndo();
+        CImageDC hdc(m_doc->Image());
+        CDC* dc = CDC::FromHandle(hdc);
+        LOGFONT lf = m_state->font;
+        lf.lfQuality = ANTIALIASED_QUALITY;
+        CFont font;
+        font.CreateFontIndirect(&lf);
+        CFont* old = dc->SelectObject(&font);
+        dc->SetTextColor(m_state->color1);
+        dc->SetBkMode(TRANSPARENT);
+        CRect r = rect;
+        dc->DrawText(text, r, DT_NOPREFIX | DT_EXPANDTABS | DT_NOCLIP);
+        dc->SelectObject(old);
+    }
+
+    SetFocus();
+    Invalidate(FALSE);
+    Notify(kRefreshAll);
+}
+
+void CCanvasView::CancelText()
+{
+    if (!IsTextEditing())
+        return;
+    m_textEdit.DestroyWindow();
+    m_editFont.DeleteObject();
+    SetFocus();
+    Invalidate(FALSE);
+    Notify(kRefreshAll);
+}
+
+HBRUSH CCanvasView::OnCtlColor(CDC* pDC, CWnd* pWnd, UINT nCtlColor)
+{
+    if (pWnd->GetSafeHwnd() == m_textEdit.GetSafeHwnd())
+    {
+        pDC->SetTextColor(m_state->color1);
+        pDC->SetBkColor(RGB(255, 255, 255));
+        return static_cast<HBRUSH>(GetStockObject(WHITE_BRUSH));
+    }
+    return CWnd::OnCtlColor(pDC, pWnd, nCtlColor);
+}
+
+// ---------------------------------------------------------------------------
+// 외부에서 부르는 동작
+
+void CCanvasView::CommitPending()
+{
+    if (m_action != Action::None)
+        FinishAction();
+    CommitText();
+    ClearSelection(true);
+}
+
+void CCanvasView::CancelInteraction()
+{
+    if (m_action != Action::None)
+        CancelAction();
+    else if (IsTextEditing())
+        CommitText();
+    else if (m_hasSelection)
+        ClearSelection(true);
+}
+
+bool CCanvasView::GetCursorImagePos(CPoint& pos) const
+{
+    if (!m_mouseInside || !InsideImage(m_hoverImage))
+        return false;
+    pos = m_hoverImage;
+    return true;
+}
+
+bool CCanvasView::GetSelectionSize(CSize& size) const
+{
+    if (!m_hasSelection && m_action != Action::Selecting)
+        return false;
+    size = m_selRect.Size();
+    return true;
+}
+
+void CCanvasView::OnToolChanged()
+{
+    Invalidate(FALSE);
+}
+
+void CCanvasView::OnStateChanged()
+{
+    // 색이나 글꼴이 바뀌면 편집 중인 글자에도 반영한다.
+    if (IsTextEditing())
+    {
+        LOGFONT lf = m_state->font;
+        lf.lfHeight = static_cast<LONG>(std::lround(lf.lfHeight * Zoom()));
+        if (lf.lfHeight == 0)
+            lf.lfHeight = -1;
+        m_editFont.DeleteObject();
+        m_editFont.CreateFontIndirect(&lf);
+        m_textEdit.SetFont(&m_editFont);
+        OnTextChanged();
+        m_textEdit.Invalidate();
+    }
+    Invalidate(FALSE);
+}
+
+void CCanvasView::OnDocumentChanged(bool resetScroll)
+{
+    if (m_action != Action::None)
+    {
+        m_action = Action::None;
+        KillTimer(kAirbrushTimer);
+        if (GetCapture() == this)
+            ReleaseCapture();
+    }
+    m_float.reset();
+    m_hasSelection = false;
+    if (resetScroll)
+        m_scrollX = m_scrollY = 0;
+    UpdateScrollBars();
+    Invalidate(FALSE);
+}
