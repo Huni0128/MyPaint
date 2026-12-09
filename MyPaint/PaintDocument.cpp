@@ -20,6 +20,7 @@ bool PaintDocument::NewImage(int width, int height)
 
     m_image = std::move(image);
     m_objects.clear();
+    m_compositeDirty = true;
     m_path.Empty();
     ResetHistory();
     return true;
@@ -33,6 +34,7 @@ bool PaintDocument::Open(const CString& path, CString& error)
 
     m_image = std::move(image);
     m_objects.clear();
+    m_compositeDirty = true;
     m_path = path;
     ResetHistory();
     return true;
@@ -40,7 +42,7 @@ bool PaintDocument::Open(const CString& path, CString& error)
 
 bool PaintDocument::Save(const CString& path)
 {
-    if (!ImageOps::SaveToFile(*m_image, path))
+    if (!ImageOps::SaveToFile(Composite(), path))
         return false;
 
     m_path = path;
@@ -53,19 +55,30 @@ bool PaintDocument::ReplaceImage(ImageOps::ImagePtr image)
     if (!image)
         return false;
     m_image = std::move(image);
+    m_compositeDirty = true;
     return true;
 }
 
 ObjectId PaintDocument::AddObject(ObjectData data)
 {
     const ObjectId id = m_nextObjectId++;
+    m_compositeDirty = true;
     m_objects.push_back(PaintObject{ id, std::move(data) });
     return id;
 }
 
 PaintObject* PaintDocument::FindObject(ObjectId id)
 {
-    for (PaintObject& object : m_objects)
+    // 고칠 수 있는 접근이므로 객체가 바뀐 것으로 본다.
+    PaintObject* object = const_cast<PaintObject*>(std::as_const(*this).FindObject(id));
+    if (object)
+        m_compositeDirty = true;
+    return object;
+}
+
+const PaintObject* PaintDocument::FindObject(ObjectId id) const
+{
+    for (const PaintObject& object : m_objects)
     {
         if (object.id == id)
             return &object;
@@ -73,9 +86,35 @@ PaintObject* PaintDocument::FindObject(ObjectId id)
     return nullptr;
 }
 
-const PaintObject* PaintDocument::FindObject(ObjectId id) const
+CImage& PaintDocument::Composite()
 {
-    return const_cast<PaintDocument*>(this)->FindObject(id);
+    if (m_objects.empty())
+    {
+        m_composite.reset();   // 큰 이미지에서 쓸모없는 버퍼를 들고 있지 않는다.
+        return *m_image;
+    }
+    if (m_compositeDirty || !m_composite)
+        RebuildComposite();
+    return *m_composite;
+}
+
+void PaintDocument::RebuildComposite()
+{
+    const bool sameSize = m_composite &&
+        m_composite->GetWidth() == m_image->GetWidth() &&
+        m_composite->GetHeight() == m_image->GetHeight();
+    if (sameSize)
+        ImageOps::Blit(*m_composite, *m_image, 0, 0);
+    else
+        m_composite = ImageOps::Clone(*m_image);
+
+    {
+        CImageDC hdc(*m_composite);
+        CDC* dc = CDC::FromHandle(hdc);
+        for (const PaintObject& object : m_objects)
+            PaintObjects::Render(*dc, object);
+    }
+    m_compositeDirty = false;
 }
 
 PaintDocument::Entry PaintDocument::CaptureState(const Entry* neighbor) const
@@ -92,6 +131,7 @@ PaintDocument::Entry PaintDocument::CaptureState(const Entry* neighbor) const
 
 void PaintDocument::RestoreState(Entry&& entry)
 {
+    m_compositeDirty = true;
     ImageOps::Restore(*entry.pixels, m_image);
     m_objects = std::move(entry.objects);
     m_stateId = entry.stateId;
@@ -118,7 +158,10 @@ void PaintDocument::DiscardLastUndo()
 void PaintDocument::RestoreFromLastUndo()
 {
     if (!m_undo.empty())
+    {
         ImageOps::Restore(*m_undo.back().pixels, m_image);
+        m_compositeDirty = true;
+    }
 }
 
 bool PaintDocument::Undo()

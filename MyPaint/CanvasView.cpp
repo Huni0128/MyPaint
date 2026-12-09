@@ -434,8 +434,8 @@ void CCanvasView::OnPaint()
     shadow.OffsetRect(S(3), S(3));
     dc.FillSolidRect(shadow, kShadow);
 
-    // 화면에 보이는 부분만 원본에서 잘라 확대해 그린다.
-    CImage& image = m_doc->Image();
+    // 화면에 보이는 부분만 합성 이미지(비트맵 + 객체)에서 잘라 확대해 그린다.
+    CImage& image = m_doc->Composite();
     const double z = Zoom();
     const CPoint o = Origin();
     const int ix0 = (std::max)(0, static_cast<int>(std::floor((client.left - o.x) / z)));
@@ -1063,7 +1063,7 @@ void CCanvasView::FillAt(CPoint image, int button)
 
 void CCanvasView::PickColor(CPoint image, int button)
 {
-    const COLORREF color = ImageOps::GetPixelColor(m_doc->Image(), image.x, image.y);
+    const COLORREF color = ImageOps::GetPixelColor(m_doc->Composite(), image.x, image.y);
     if (color == CLR_INVALID)
         return;
 
@@ -1178,7 +1178,7 @@ bool CCanvasView::CopySelection()
     if (m_float)
         return ImageOps::CopyToClipboard(m_hWnd, *m_float);
 
-    ImageOps::ImagePtr piece = ImageOps::CopyRect(m_doc->Image(), m_selRect, ImageOps::kWhite);
+    ImageOps::ImagePtr piece = ImageOps::CopyRect(m_doc->Composite(), m_selRect, ImageOps::kWhite);
     return piece && ImageOps::CopyToClipboard(m_hWnd, *piece);
 }
 

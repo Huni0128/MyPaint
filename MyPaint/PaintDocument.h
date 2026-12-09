@@ -12,7 +12,12 @@ public:
     bool Open(const CString& path, CString& error);
     bool Save(const CString& path);
 
-    CImage& Image() { return *m_image; }
+    // 비트맵. 고칠 수 있는 접근이므로 부르면 비트맵이 바뀐 것으로 보고 합성 이미지를 다시 만든다.
+    // 읽기만 할 때(화면, 저장, 복사, 스포이트)는 Composite()를 쓴다.
+    CImage& Image() { m_compositeDirty = true; return *m_image; }
+    // 비트맵 위에 객체를 그린 이미지. 객체가 없으면 비트맵 자체를 돌려준다.
+    // 비트맵이나 객체가 바뀐 뒤 처음 부를 때만 다시 만든다. 돌려받은 이미지는 고치지 않는다.
+    CImage& Composite();
     int Width() const { return m_image->GetWidth(); }
     int Height() const { return m_image->GetHeight(); }
 
@@ -55,11 +60,15 @@ private:
 
     // 현재 상태를 기록으로 만든다. neighbor의 픽셀과 같으면 그 사본을 함께 쓴다.
     Entry CaptureState(const Entry* neighbor) const;
+    void RebuildComposite();
     void RestoreState(Entry&& entry);
     void ResetHistory();
     void TrimHistory();
 
     ImageOps::ImagePtr m_image;
+    // 비트맵 + 객체를 합친 결과. 객체가 있을 때만 만든다. 크기가 같으면 버퍼를 다시 쓴다.
+    ImageOps::ImagePtr m_composite;
+    bool m_compositeDirty = true;
     std::vector<PaintObject> m_objects;
     // 객체 번호는 기록과 상관없이 계속 늘어난다. 되돌린 뒤 새로 만든 객체도 옛 번호와 겹치지 않는다.
     ObjectId m_nextObjectId = 1;
