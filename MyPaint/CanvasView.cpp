@@ -2,6 +2,7 @@
 #include "CanvasView.h"
 #include "PaintDocument.h"
 #include "Shapes.h"
+#include "TextRender.h"
 #include "Resource.h"
 
 #ifdef _DEBUG
@@ -1311,21 +1312,9 @@ UINT CCanvasView::OnGetDlgCode()
 // ---------------------------------------------------------------------------
 // 텍스트
 
-int CCanvasView::TextLineHeight()
-{
-    CClientDC dc(this);
-    CFont font;
-    font.CreateFontIndirect(&m_state->font);
-    CFont* old = dc.SelectObject(&font);
-    TEXTMETRIC tm{};
-    dc.GetTextMetrics(&tm);
-    dc.SelectObject(old);
-    return (std::max)(1L, tm.tmHeight);
-}
-
 void CCanvasView::BeginText(CPoint image)
 {
-    const int lineHeight = TextLineHeight();
+    const int lineHeight = TextRender::LineHeight(m_state->font);
     m_textRect = CRect(image, CSize((std::max)(80, lineHeight * 5), lineHeight));
     CreateTextEdit();
     Invalidate(FALSE);
@@ -1358,22 +1347,14 @@ void CCanvasView::PositionTextEdit()
 
 void CCanvasView::OnTextChanged()
 {
-    // 입력한 글자에 맞춰 상자 크기를 늘린다. 끝의 빈 줄도 세도록 공백을 붙인다.
+    // 입력한 글자에 맞춰 상자 크기를 늘린다.
     CString text;
     m_textEdit.GetWindowText(text);
-    text += _T(" ");
 
-    CClientDC dc(this);
-    CFont font;
-    font.CreateFontIndirect(&m_state->font);
-    CFont* old = dc.SelectObject(&font);
-    CRect measured(0, 0, 0, 0);
-    dc.DrawText(text, measured, DT_CALCRECT | DT_NOPREFIX | DT_EXPANDTABS);
-    dc.SelectObject(old);
-
-    const int lineHeight = TextLineHeight();
-    const int width = (std::max)((std::max)(80, lineHeight * 5), measured.Width() + lineHeight);
-    const int height = (std::max)(lineHeight, measured.Height());
+    const CSize measured = TextRender::Measure(m_state->font, text);
+    const int lineHeight = TextRender::LineHeight(m_state->font);
+    const int width = (std::max)((std::max)(80, lineHeight * 5), static_cast<int>(measured.cx) + lineHeight);
+    const int height = (std::max)(lineHeight, static_cast<int>(measured.cy));
     m_textRect = CRect(m_textRect.TopLeft(), CSize(width, height));
     PositionTextEdit();
     Invalidate(FALSE);
@@ -1391,7 +1372,7 @@ void CCanvasView::CommitText()
 
     CString text;
     m_textEdit.GetWindowText(text);
-    const CRect rect = m_textRect;
+    const CPoint origin = m_textRect.TopLeft();
     m_textEdit.DestroyWindow();
     m_editFont.DeleteObject();
 
@@ -1399,17 +1380,7 @@ void CCanvasView::CommitText()
     {
         m_doc->PushUndo();
         CImageDC hdc(m_doc->Image());
-        CDC* dc = CDC::FromHandle(hdc);
-        LOGFONT lf = m_state->font;
-        lf.lfQuality = ANTIALIASED_QUALITY;
-        CFont font;
-        font.CreateFontIndirect(&lf);
-        CFont* old = dc->SelectObject(&font);
-        dc->SetTextColor(m_state->color1);
-        dc->SetBkMode(TRANSPARENT);
-        CRect r = rect;
-        dc->DrawText(text, r, DT_NOPREFIX | DT_EXPANDTABS | DT_NOCLIP);
-        dc->SelectObject(old);
+        TextRender::Draw(*CDC::FromHandle(hdc), m_state->font, m_state->color1, text, origin);
     }
 
     SetFocus();

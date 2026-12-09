@@ -112,7 +112,6 @@ private:
     void BeginText(CPoint image);
     void CreateTextEdit();
     void PositionTextEdit();
-    int TextLineHeight();
 
     Handle HitHandle(CPoint view) const;
     CRect HandleRect(Handle handle) const;
