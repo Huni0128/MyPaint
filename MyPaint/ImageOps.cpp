@@ -93,6 +93,21 @@ bool Restore(const Snapshot& snapshot, ImagePtr& image)
     return true;
 }
 
+bool Matches(const Snapshot& snapshot, CImage& image)
+{
+    if (image.GetWidth() != snapshot.width || image.GetHeight() != snapshot.height)
+        return false;
+
+    GdiFlush();
+    for (int y = 0; y < snapshot.height; ++y)
+    {
+        if (std::memcmp(Row(image, y), &snapshot.pixels[static_cast<size_t>(y) * snapshot.width],
+                sizeof(uint32_t) * snapshot.width) != 0)
+            return false;
+    }
+    return true;
+}
+
 COLORREF GetPixelColor(CImage& image, int x, int y)
 {
     if (x < 0 || y < 0 || x >= image.GetWidth() || y >= image.GetHeight())

@@ -29,6 +29,8 @@ ImagePtr CopyRect(CImage& source, const CRect& rect, COLORREF outsideFill);
 
 Snapshot Capture(CImage& image);
 bool Restore(const Snapshot& snapshot, ImagePtr& image);
+// 사본과 이미지의 크기, 픽셀이 모두 같은지
+bool Matches(const Snapshot& snapshot, CImage& image);
 
 COLORREF GetPixelColor(CImage& image, int x, int y);
 void FillRect(CImage& image, const CRect& rect, COLORREF color);
