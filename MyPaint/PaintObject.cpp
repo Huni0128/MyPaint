@@ -119,4 +119,139 @@ void Offset(PaintObject& object, CSize delta)
         [&](TextObject& text) { text.origin += delta; },
     }, object.data);
 }
+
+std::vector<ResizeHandle> ResizeHandles(const PaintObject& object)
+{
+    return std::visit(Overloaded{
+        [](const ShapeObject& shape) -> std::vector<ResizeHandle>
+        {
+            if (shape.kind == ShapeKind::Line)
+                return { ResizeHandle::Start, ResizeHandle::End };
+            return { ResizeHandle::TopLeft, ResizeHandle::Top, ResizeHandle::TopRight, ResizeHandle::Right,
+                     ResizeHandle::BottomRight, ResizeHandle::Bottom, ResizeHandle::BottomLeft, ResizeHandle::Left };
+        },
+        [](const TextObject&) { return std::vector<ResizeHandle>{}; },
+    }, object.data);
+}
+
+CRect ShapeBox(const ShapeObject& shape)
+{
+    return CRect((std::min)(shape.p0.x, shape.p1.x), (std::min)(shape.p0.y, shape.p1.y),
+        (std::max)(shape.p0.x, shape.p1.x), (std::max)(shape.p0.y, shape.p1.y));
+}
+
+namespace
+{
+int Round(double value)
+{
+    return static_cast<int>(std::lround(value));
+}
+
+// 선 끝점 끌기. fixed는 움직이지 않는 끝점
+bool ResizeLineEnd(CPoint& moving, CPoint fixed, CPoint originalMoving, CPoint target, bool keepAngle)
+{
+    CPoint result = target;
+    if (keepAngle)
+    {
+        // 처음 방향의 직선 위로 투영한다(반대쪽으로 넘어가도 같은 직선 위).
+        const double dx = originalMoving.x - fixed.x;
+        const double dy = originalMoving.y - fixed.y;
+        const double lengthSq = dx * dx + dy * dy;
+        if (lengthSq > 0)
+        {
+            const double t = ((target.x - fixed.x) * dx + (target.y - fixed.y) * dy) / lengthSq;
+            result = CPoint(fixed.x + Round(t * dx), fixed.y + Round(t * dy));
+        }
+    }
+    if (result == fixed || result == moving)   // 길이 0 금지, 변화 없음
+        return false;
+    moving = result;
+    return true;
+}
+
+bool ResizeBox(ShapeObject& shape, const ShapeObject& original, ResizeHandle handle, CPoint target, bool keepRatio)
+{
+    const CRect box0 = ShapeBox(original);
+    const bool left = handle == ResizeHandle::TopLeft || handle == ResizeHandle::Left || handle == ResizeHandle::BottomLeft;
+    const bool right = handle == ResizeHandle::TopRight || handle == ResizeHandle::Right || handle == ResizeHandle::BottomRight;
+    const bool top = handle == ResizeHandle::TopLeft || handle == ResizeHandle::Top || handle == ResizeHandle::TopRight;
+    const bool bottom = handle == ResizeHandle::BottomLeft || handle == ResizeHandle::Bottom || handle == ResizeHandle::BottomRight;
+
+    // 움직이는 변은 반대쪽 변보다 최소 1 떨어져 있어야 한다(뒤집기와 크기 0 금지).
+    CRect box = box0;
+    if (left)   box.left = (std::min)(target.x, box0.right - 1);
+    if (right)  box.right = (std::max)(target.x, box0.left + 1);
+    if (top)    box.top = (std::min)(target.y, box0.bottom - 1);
+    if (bottom) box.bottom = (std::max)(target.y, box0.top + 1);
+
+    const int w0 = box0.Width();
+    const int h0 = box0.Height();
+    if (keepRatio && w0 > 0 && h0 > 0)
+    {
+        const bool horizontal = left || right;
+        const bool vertical = top || bottom;
+        int w = box.Width();
+        int h = box.Height();
+        if (horizontal && vertical)
+        {
+            // 모서리: 더 많이 늘린 쪽에 맞춘다.
+            const double scale = (std::max)(static_cast<double>(w) / w0, static_cast<double>(h) / h0);
+            w = (std::max)(1, Round(w0 * scale));
+            h = (std::max)(1, Round(h0 * scale));
+        }
+        else if (horizontal)
+        {
+            h = (std::max)(1, Round(h0 * static_cast<double>(w) / w0));
+        }
+        else
+        {
+            w = (std::max)(1, Round(w0 * static_cast<double>(h) / h0));
+        }
+
+        // 움직이는 변의 반대쪽을 고정한다. 변 핸들이면 다른 축은 가운데를 유지한다.
+        if (left)       box.left = box0.right - w;
+        else if (right) box.right = box0.left + w;
+        else
+        {
+            box.left = Round((box0.left + box0.right - w) / 2.0);
+            box.right = box.left + w;
+        }
+        if (top)         box.top = box0.bottom - h;
+        else if (bottom) box.bottom = box0.top + h;
+        else
+        {
+            box.top = Round((box0.top + box0.bottom - h) / 2.0);
+            box.bottom = box.top + h;
+        }
+    }
+
+    const CPoint p0 = box.TopLeft();
+    const CPoint p1 = box.BottomRight();
+    if (ShapeBox(shape) == box)
+        return false;
+    shape.p0 = p0;
+    shape.p1 = p1;
+    return true;
+}
+}
+
+bool Resize(PaintObject& object, const PaintObject& original, ResizeHandle handle, CPoint target, bool keepRatio)
+{
+    ShapeObject* shape = std::get_if<ShapeObject>(&object.data);
+    const ShapeObject* shape0 = std::get_if<ShapeObject>(&original.data);
+    if (!shape || !shape0 || handle == ResizeHandle::None)
+        return false;
+
+    if (shape->kind == ShapeKind::Line)
+    {
+        if (handle == ResizeHandle::Start)
+            return ResizeLineEnd(shape->p0, shape0->p1, shape0->p0, target, keepRatio);
+        if (handle == ResizeHandle::End)
+            return ResizeLineEnd(shape->p1, shape0->p0, shape0->p1, target, keepRatio);
+        return false;
+    }
+    if (handle == ResizeHandle::Start || handle == ResizeHandle::End)
+        return false;
+    return ResizeBox(*shape, *shape0, handle, target, keepRatio);
+}
 }

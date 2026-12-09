@@ -72,7 +72,7 @@ protected:
     DECLARE_MESSAGE_MAP()
 
 private:
-    enum class Action { None, Freehand, Shape, Selecting, MovingSelection, MovingObject, ResizeCanvas };
+    enum class Action { None, Freehand, Shape, Selecting, MovingSelection, MovingObject, ResizingObject, ResizeCanvas };
     enum class Handle { None, Right, Bottom, Corner };
 
     int S(int value) const { return MulDiv(value, m_dpi, 96); }
@@ -120,6 +120,14 @@ private:
     void BeginMoveObject(CPoint image);
     void UpdateMoveObject(CPoint image);
     void NudgeSelectedObject(CSize delta);
+    // 선택한 객체의 크기 조절 핸들 (화면 좌표)
+    CRect ShapeFrameView(const ShapeObject& shape) const;
+    std::vector<std::pair<ResizeHandle, CPoint>> ObjectHandleCenters() const;
+    CRect ObjectHandleRect(CPoint center) const;
+    ResizeHandle ObjectHandleAt(CPoint view) const;
+    LPCTSTR ObjectHandleCursor(ResizeHandle handle) const;
+    void BeginResizeObject(ResizeHandle handle, CPoint view);
+    void UpdateResizeObject(CPoint image);
     void Lift();
     void BeginText(CPoint image);
     void CreateTextEdit();
@@ -160,6 +168,9 @@ private:
     CSize m_objectMoved;              // 끌기 시작한 뒤 지금까지 옮긴 양
     bool m_objectMovePushed = false;  // 이번 끌기에서 기록을 남겼는지
     unsigned m_nudgeStateId = 0;      // 방향키 이동 직후의 문서 상태 번호 (연속 이동을 한 기록으로 묶음)
+    ResizeHandle m_objectHandle = ResizeHandle::None;   // 끌고 있는 크기 조절 핸들
+    std::optional<PaintObject> m_resizeOriginal;        // 크기 조절을 시작할 때의 객체
+    CSize m_resizeGrabOffset;         // 핸들 기준점 - 누른 점 (누르는 순간 튀지 않게)
 
     // 캔버스 크기 조절 핸들
     Handle m_handle = Handle::None;

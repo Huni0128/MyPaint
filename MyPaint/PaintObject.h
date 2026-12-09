@@ -36,6 +36,9 @@ struct PaintObject
     ObjectData data;
 };
 
+// 크기 조절 핸들. 도형은 상자의 모서리 4개 + 변 4개, 선은 두 끝점(Start = p0, End = p1).
+enum class ResizeHandle { None, TopLeft, Top, TopRight, Right, BottomRight, Bottom, BottomLeft, Left, Start, End };
+
 namespace PaintObjects
 {
 // 화면에 칠해지는 영역을 감싸는 사각형 (윤곽선 두께 포함, 이미지 좌표)
@@ -50,4 +53,17 @@ void Render(CDC& dc, const PaintObject& object);
 
 // 객체 전체를 delta만큼 옮긴다.
 void Offset(PaintObject& object, CSize delta);
+
+// 객체가 가진 핸들 목록. 크기를 조절할 수 없는 종류(텍스트)는 비어 있다.
+std::vector<ResizeHandle> ResizeHandles(const PaintObject& object);
+
+// 도형의 상자: 두 점을 정규화한 것 (right, bottom도 그 픽셀을 포함하는 좌표)
+CRect ShapeBox(const ShapeObject& shape);
+
+// original을 기준으로 handle을 target(이미지 좌표)으로 끈 결과를 object에 쓴다.
+// 상자 핸들: target은 움직이는 변의 새 좌표. 반대쪽 변을 넘거나 겹치지 못하게 막아 크기가 0이 되지 않는다.
+// 선 핸들: target은 끝점의 새 위치. 다른 끝점과 같아지면 바꾸지 않는다.
+// keepRatio: 상자는 처음 가로세로 비율을 유지하고, 선은 처음 각도를 유지한다.
+// 결과가 지금 object와 다르면 true
+bool Resize(PaintObject& object, const PaintObject& original, ResizeHandle handle, CPoint target, bool keepRatio);
 }

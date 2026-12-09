@@ -522,12 +522,29 @@ void CCanvasView::DrawOverlays(CDC& dc)
         DrawDashedRect(dc, r);
     }
 
-    // 선택한 객체의 경계
+    // 선택한 객체: 도형은 상자, 텍스트는 경계에 점선을 두르고(선은 생략) 크기 조절 핸들을 그린다.
     if (const PaintObject* object = SelectedObject())
     {
-        CRect r = ImageToView(PaintObjects::Bounds(*object));
-        r.InflateRect(S(3), S(3));
-        DrawDashedRect(dc, r);
+        const ShapeObject* shape = std::get_if<ShapeObject>(&object->data);
+        if (!shape)
+        {
+            CRect r = ImageToView(PaintObjects::Bounds(*object));
+            r.InflateRect(S(3), S(3));
+            DrawDashedRect(dc, r);
+        }
+        else if (shape->kind != ShapeKind::Line)
+        {
+            DrawDashedRect(dc, ShapeFrameView(*shape));
+        }
+
+        CPen pen(PS_SOLID, 1, RGB(0, 90, 200));
+        CBrush brush(RGB(255, 255, 255));
+        CPen* oldPen = dc.SelectObject(&pen);
+        CBrush* oldBrush = dc.SelectObject(&brush);
+        for (const auto& handle : ObjectHandleCenters())
+            dc.Rectangle(ObjectHandleRect(handle.second));
+        dc.SelectObject(oldBrush);
+        dc.SelectObject(oldPen);
     }
 
     if (IsTextEditing())
@@ -662,6 +679,17 @@ void CCanvasView::BeginAction(CPoint point, int button)
         return;
     }
 
+    // 선택한 객체의 크기 조절 핸들이 다른 객체와 도화지 크기 핸들보다 우선한다.
+    if (button == 1)
+    {
+        const ResizeHandle objectHandle = ObjectHandleAt(point);
+        if (objectHandle != ResizeHandle::None)
+        {
+            BeginResizeObject(objectHandle, point);
+            return;
+        }
+    }
+
     if (button == 1)
     {
         const Handle handle = HitHandle(point);
@@ -778,6 +806,10 @@ void CCanvasView::OnMouseMove(UINT /*nFlags*/, CPoint point)
         UpdateMoveObject(image);
         break;
 
+    case Action::ResizingObject:
+        UpdateResizeObject(image);
+        break;
+
     case Action::ResizeCanvas:
     {
         CSize size(m_doc->Width(), m_doc->Height());
@@ -850,6 +882,11 @@ BOOL CCanvasView::OnSetCursor(CWnd* pWnd, UINT nHitTest, UINT message)
     }
     }
 
+    // 선택한 객체의 크기 조절 핸들이 다른 객체와 도화지 크기 핸들보다 우선한다.
+    const ResizeHandle objectHandle = ObjectHandleAt(point);
+    if (objectHandle != ResizeHandle::None)
+        cursor = ObjectHandleCursor(objectHandle);
+
     ::SetCursor(cursor ? ::LoadCursor(nullptr, cursor) : nullptr);
     return TRUE;
 }
@@ -893,6 +930,19 @@ void CCanvasView::FinishAction()
         if (m_objectMovePushed && m_objectMoved == CSize(0, 0))
             m_doc->DiscardLastUndo();
         break;
+
+    case Action::ResizingObject:
+    {
+        // 끌었다가 처음 크기로 돌아왔으면 기록을 버린다.
+        const PaintObject* object = SelectedObject();
+        const ShapeObject* now = object ? std::get_if<ShapeObject>(&object->data) : nullptr;
+        const ShapeObject* before = m_resizeOriginal ? std::get_if<ShapeObject>(&m_resizeOriginal->data) : nullptr;
+        if (m_objectMovePushed && now && before && now->p0 == before->p0 && now->p1 == before->p1)
+            m_doc->DiscardLastUndo();
+        m_resizeOriginal.reset();
+        m_objectHandle = ResizeHandle::None;
+        break;
+    }
 
     case Action::ResizeCanvas:
         if (m_resizeSize != CSize(m_doc->Width(), m_doc->Height()))
@@ -941,6 +991,12 @@ void CCanvasView::CancelAction()
     case Action::MovingObject:
         if (m_objectMovePushed)
             m_doc->DiscardLastUndo();   // 끌기 전 위치와 기록으로 되돌린다.
+        break;
+    case Action::ResizingObject:
+        if (m_objectMovePushed)
+            m_doc->DiscardLastUndo();   // 처음 크기와 기록으로 되돌린다.
+        m_resizeOriginal.reset();
+        m_objectHandle = ResizeHandle::None;
         break;
     default:
         break;
@@ -1240,6 +1296,156 @@ void CCanvasView::NudgeSelectedObject(CSize delta)
     m_nudgeStateId = m_doc->StateId();
     Invalidate(FALSE);
     Notify(kRefreshAll);
+}
+
+// ---------------------------------------------------------------------------
+// 객체 크기 조절
+
+CRect CCanvasView::ShapeFrameView(const ShapeObject& shape) const
+{
+    // 상자의 오른쪽/아래 픽셀까지 감싸도록 1을 더한다.
+    const CRect box = PaintObjects::ShapeBox(shape);
+    return ImageToView(CRect(box.left, box.top, box.right + 1, box.bottom + 1));
+}
+
+std::vector<std::pair<ResizeHandle, CPoint>> CCanvasView::ObjectHandleCenters() const
+{
+    std::vector<std::pair<ResizeHandle, CPoint>> centers;
+    const PaintObject* object = SelectedObject();
+    if (!object || m_state->tool != Tool::Select)
+        return centers;
+    const ShapeObject* shape = std::get_if<ShapeObject>(&object->data);
+    if (!shape)
+        return centers;
+
+    const CRect f = ShapeFrameView(*shape);
+    const int cx = (f.left + f.right) / 2;
+    const int cy = (f.top + f.bottom) / 2;
+    const int half = static_cast<int>(std::lround(Zoom() / 2));   // 선 끝점은 픽셀 가운데
+    for (ResizeHandle handle : PaintObjects::ResizeHandles(*object))
+    {
+        CPoint c;
+        switch (handle)
+        {
+        case ResizeHandle::TopLeft:     c = f.TopLeft(); break;
+        case ResizeHandle::Top:         c = CPoint(cx, f.top); break;
+        case ResizeHandle::TopRight:    c = CPoint(f.right, f.top); break;
+        case ResizeHandle::Right:       c = CPoint(f.right, cy); break;
+        case ResizeHandle::BottomRight: c = f.BottomRight(); break;
+        case ResizeHandle::Bottom:      c = CPoint(cx, f.bottom); break;
+        case ResizeHandle::BottomLeft:  c = CPoint(f.left, f.bottom); break;
+        case ResizeHandle::Left:        c = CPoint(f.left, cy); break;
+        case ResizeHandle::Start:       c = ImageToView(shape->p0) + CSize(half, half); break;
+        case ResizeHandle::End:         c = ImageToView(shape->p1) + CSize(half, half); break;
+        default: continue;
+        }
+        centers.emplace_back(handle, c);
+    }
+    return centers;
+}
+
+CRect CCanvasView::ObjectHandleRect(CPoint center) const
+{
+    const int r = S(4);
+    return CRect(center.x - r, center.y - r, center.x + r + 1, center.y + r + 1);
+}
+
+ResizeHandle CCanvasView::ObjectHandleAt(CPoint view) const
+{
+    for (const auto& handle : ObjectHandleCenters())
+    {
+        CRect r = ObjectHandleRect(handle.second);
+        r.InflateRect(S(2), S(2));   // 잡기 쉽게 조금 넓게 판정
+        if (r.PtInRect(view))
+            return handle.first;
+    }
+    return ResizeHandle::None;
+}
+
+LPCTSTR CCanvasView::ObjectHandleCursor(ResizeHandle handle) const
+{
+    switch (handle)
+    {
+    case ResizeHandle::TopLeft:
+    case ResizeHandle::BottomRight: return IDC_SIZENWSE;
+    case ResizeHandle::TopRight:
+    case ResizeHandle::BottomLeft:  return IDC_SIZENESW;
+    case ResizeHandle::Left:
+    case ResizeHandle::Right:       return IDC_SIZEWE;
+    case ResizeHandle::Top:
+    case ResizeHandle::Bottom:      return IDC_SIZENS;
+    default:
+        break;
+    }
+
+    // 선 끝점: 선 방향에 맞는 화살표
+    const PaintObject* object = SelectedObject();
+    const ShapeObject* shape = object ? std::get_if<ShapeObject>(&object->data) : nullptr;
+    if (!shape)
+        return IDC_SIZEALL;
+    const int dx = shape->p1.x - shape->p0.x;
+    const int dy = shape->p1.y - shape->p0.y;
+    if (std::abs(dy) * 5 < std::abs(dx) * 2)   // 약 22도 미만
+        return IDC_SIZEWE;
+    if (std::abs(dx) * 5 < std::abs(dy) * 2)
+        return IDC_SIZENS;
+    return (dx > 0) == (dy > 0) ? IDC_SIZENWSE : IDC_SIZENESW;
+}
+
+void CCanvasView::BeginResizeObject(ResizeHandle handle, CPoint view)
+{
+    const PaintObject* object = SelectedObject();
+    const ShapeObject* shape = object ? std::get_if<ShapeObject>(&object->data) : nullptr;
+    if (!shape)
+        return;
+
+    // 핸들이 가리키는 좌표와 누른 점의 차이를 기억해, 누르는 순간 크기가 튀지 않게 한다.
+    const CPoint image = ViewToImage(view);
+    CPoint anchor = image;
+    const CRect box = PaintObjects::ShapeBox(*shape);
+    switch (handle)
+    {
+    case ResizeHandle::Start:       anchor = shape->p0; break;
+    case ResizeHandle::End:         anchor = shape->p1; break;
+    case ResizeHandle::TopLeft:     anchor = box.TopLeft(); break;
+    case ResizeHandle::Top:         anchor.y = box.top; break;
+    case ResizeHandle::TopRight:    anchor = CPoint(box.right, box.top); break;
+    case ResizeHandle::Right:       anchor.x = box.right; break;
+    case ResizeHandle::BottomRight: anchor = box.BottomRight(); break;
+    case ResizeHandle::Bottom:      anchor.y = box.bottom; break;
+    case ResizeHandle::BottomLeft:  anchor = CPoint(box.left, box.bottom); break;
+    case ResizeHandle::Left:        anchor.x = box.left; break;
+    default: break;
+    }
+
+    m_resizeOriginal = *object;
+    m_objectHandle = handle;
+    m_resizeGrabOffset = anchor - image;
+    m_objectMovePushed = false;
+    StartCapture(Action::ResizingObject, 1);
+}
+
+void CCanvasView::UpdateResizeObject(CPoint image)
+{
+    const PaintObject* current = SelectedObject();
+    if (!current || !m_resizeOriginal)
+        return;
+
+    // 사본에서 먼저 계산해 바뀔 때만 문서를 고친다(합성 이미지를 쓸데없이 다시 만들지 않게).
+    PaintObject resized = *current;
+    const bool keepRatio = GetKeyState(VK_SHIFT) < 0;   // 도형은 비율, 선은 각도 유지
+    if (!PaintObjects::Resize(resized, *m_resizeOriginal, m_objectHandle, image + m_resizeGrabOffset, keepRatio))
+        return;
+
+    // 실제로 바뀌기 시작할 때 한 번만 기록한다. 핸들을 누르기만 하면 기록이 남지 않는다.
+    if (!m_objectMovePushed)
+    {
+        m_doc->PushUndo();
+        m_objectMovePushed = true;
+    }
+    *m_doc->FindObject(m_selectedObject) = std::move(resized);
+    Invalidate(FALSE);
+    Notify(kRefreshStatus);
 }
 
 void CCanvasView::Lift()
