@@ -735,7 +735,12 @@ void CCanvasView::BeginAction(CPoint point, int button)
         PickColor(image, button);
         break;
     case Tool::Text:
-        if (button == 1 && InsideImage(image))
+        if (button != 1)
+            break;
+        // 맨 위 객체가 텍스트면 그 텍스트를 다시 편집하고, 아니면 새 텍스트를 시작한다.
+        if (const ObjectId hit = ObjectAt(image); IsTextObject(hit))
+            EditTextObject(hit);
+        else if (InsideImage(image))
             BeginText(image);
         break;
     case Tool::Magnifier:
@@ -902,6 +907,7 @@ void CCanvasView::OnCaptureChanged(CWnd* pWnd)
 void CCanvasView::FinishAction()
 {
     const Action action = m_action;
+    ObjectId editText = kNoObject;
     m_action = Action::None;   // ReleaseCapture → OnCaptureChanged 재진입 방지
     KillTimer(kAirbrushTimer);
     if (GetCapture() == this)
@@ -929,6 +935,9 @@ void CCanvasView::FinishAction()
         // 끌었다가 제자리로 돌아왔으면 바뀐 것이 없으므로 기록을 버린다.
         if (m_objectMovePushed && m_objectMoved == CSize(0, 0))
             m_doc->DiscardLastUndo();
+        // 텍스트를 끌지 않고 클릭만 했으면 다시 편집한다. (끌면 지금처럼 이동)
+        if (!m_objectMovePushed && IsTextObject(m_selectedObject))
+            editText = m_selectedObject;
         break;
 
     case Action::ResizingObject:
@@ -964,6 +973,9 @@ void CCanvasView::FinishAction()
 
     Invalidate(FALSE);
     Notify(kRefreshAll);
+
+    if (editText != kNoObject)
+        EditTextObject(editText);
 }
 
 void CCanvasView::CancelAction()
@@ -1243,6 +1255,12 @@ ObjectId CCanvasView::ObjectAt(CPoint image) const
     // 화면에서 4px 안쪽이면 맞은 것으로 본다. 확대할수록 이미지 픽셀 기준 허용 범위는 줄어든다.
     const int tolerance = (std::max)(1, static_cast<int>(std::lround(S(4) / Zoom())));
     return m_doc->HitTestObject(image, tolerance);
+}
+
+bool CCanvasView::IsTextObject(ObjectId id) const
+{
+    const PaintObject* object = std::as_const(*m_doc).FindObject(id);
+    return object && std::holds_alternative<TextObject>(object->data);
 }
 
 void CCanvasView::SetSelectedObject(ObjectId id)
@@ -1532,6 +1550,14 @@ void CCanvasView::DeleteSelection()
 
 void CCanvasView::ApplyStateToSelectedObject(StyleProperty property)
 {
+    // 텍스트 편집 중이면 편집 중인 글자에 적용한다. 문서에는 확정할 때 한 번에 들어간다.
+    if (IsTextEditing())
+    {
+        if (PaintObjects::ApplyStyle(m_textDraft, property, *m_state))
+            UpdateTextEditFont();
+        return;
+    }
+
     const PaintObject* selected = SelectedObject();
     if (!selected)
         return;
@@ -1710,29 +1736,74 @@ UINT CCanvasView::OnGetDlgCode()
 
 void CCanvasView::BeginText(CPoint image)
 {
-    const int lineHeight = TextRender::LineHeight(m_state->font);
-    m_textRect = CRect(image, CSize((std::max)(80, lineHeight * 5), lineHeight));
-    CreateTextEdit();
+    // 새 텍스트는 지금 리본의 글꼴과 색 1로 쓴다.
+    TextObject text;
+    text.origin = image;
+    text.font = m_state->font;
+    text.color = m_state->color1;
+    m_textDraft = PaintObject{ kNoObject, std::move(text) };
+    OpenTextEdit();
+}
+
+void CCanvasView::EditTextObject(ObjectId id)
+{
+    const PaintObject* object = std::as_const(*m_doc).FindObject(id);
+    if (!object || !std::holds_alternative<TextObject>(object->data))
+        return;
+
+    // 객체의 내용, 글꼴, 색 그대로 편집 창을 연다. 편집하는 동안 원래 글자는 숨긴다.
+    m_textDraft = *object;
+    SetSelectedObject(kNoObject);
+    m_doc->SetHiddenObject(id);
+    OpenTextEdit();
+}
+
+void CCanvasView::OpenTextEdit()
+{
+    m_textEdit.Create(WS_CHILD | WS_VISIBLE | ES_MULTILINE | ES_AUTOHSCROLL | ES_AUTOVSCROLL | ES_WANTRETURN,
+        CRect(0, 0, 1, 1), this, IDC_TEXT_EDIT);
+    m_textEdit.SetMargins(0, 0);
+    UpdateTextEditFont();
+
+    const CString& text = TextDraft().text;
+    m_textEdit.SetWindowText(text);           // 다시 편집이면 기존 내용 (EN_CHANGE로 상자 크기도 맞춘다)
+    m_textEdit.SetSel(text.GetLength(), text.GetLength());
+    UpdateTextRect(text);
+    m_textEdit.SetFocus();
     Invalidate(FALSE);
     Notify(kRefreshAll);
 }
 
-void CCanvasView::CreateTextEdit()
+void CCanvasView::UpdateTextEditFont()
 {
+    if (!IsTextEditing())
+        return;
     // 편집 창 글꼴은 확대 배율만큼 키워서 결과와 같은 크기로 보이게 한다.
-    LOGFONT lf = m_state->font;
+    LOGFONT lf = TextDraft().font;
     lf.lfHeight = static_cast<LONG>(std::lround(lf.lfHeight * Zoom()));
     if (lf.lfHeight == 0)
         lf.lfHeight = -1;
     m_editFont.DeleteObject();
     m_editFont.CreateFontIndirect(&lf);
-
-    m_textEdit.Create(WS_CHILD | WS_VISIBLE | ES_MULTILINE | ES_AUTOHSCROLL | ES_AUTOVSCROLL | ES_WANTRETURN,
-        CRect(0, 0, 1, 1), this, IDC_TEXT_EDIT);
     m_textEdit.SetFont(&m_editFont);
-    m_textEdit.SetMargins(0, 0);
+
+    CString text;
+    m_textEdit.GetWindowText(text);
+    UpdateTextRect(text);
+    m_textEdit.Invalidate();
+}
+
+void CCanvasView::UpdateTextRect(const CString& text)
+{
+    // 입력한 글자에 맞춰 상자 크기를 늘린다.
+    const LOGFONTW& font = TextDraft().font;
+    const CSize measured = TextRender::Measure(font, text);
+    const int lineHeight = TextRender::LineHeight(font);
+    const int width = (std::max)((std::max)(80, lineHeight * 5), static_cast<int>(measured.cx) + lineHeight);
+    const int height = (std::max)(lineHeight, static_cast<int>(measured.cy));
+    m_textRect = CRect(TextDraft().origin, CSize(width, height));
     PositionTextEdit();
-    m_textEdit.SetFocus();
+    Invalidate(FALSE);
 }
 
 void CCanvasView::PositionTextEdit()
@@ -1743,17 +1814,9 @@ void CCanvasView::PositionTextEdit()
 
 void CCanvasView::OnTextChanged()
 {
-    // 입력한 글자에 맞춰 상자 크기를 늘린다.
     CString text;
     m_textEdit.GetWindowText(text);
-
-    const CSize measured = TextRender::Measure(m_state->font, text);
-    const int lineHeight = TextRender::LineHeight(m_state->font);
-    const int width = (std::max)((std::max)(80, lineHeight * 5), static_cast<int>(measured.cx) + lineHeight);
-    const int height = (std::max)(lineHeight, static_cast<int>(measured.cy));
-    m_textRect = CRect(m_textRect.TopLeft(), CSize(width, height));
-    PositionTextEdit();
-    Invalidate(FALSE);
+    UpdateTextRect(text);
 }
 
 bool CCanvasView::IsTextEditFocused() const
@@ -1761,45 +1824,66 @@ bool CCanvasView::IsTextEditFocused() const
     return IsTextEditing() && ::GetFocus() == m_textEdit.GetSafeHwnd();
 }
 
-void CCanvasView::CommitText()
+void CCanvasView::CloseTextEdit()
 {
-    if (!IsTextEditing())
-        return;
-
-    CString text;
-    m_textEdit.GetWindowText(text);
-    const CPoint origin = m_textRect.TopLeft();
     m_textEdit.DestroyWindow();
     m_editFont.DeleteObject();
-
-    if (!text.IsEmpty())
-    {
-        m_doc->PushUndo();
-        CImageDC hdc(m_doc->Image());
-        TextRender::Draw(*CDC::FromHandle(hdc), m_state->font, m_state->color1, text, origin);
-    }
-
+    m_doc->SetHiddenObject(kNoObject);
     SetFocus();
     Invalidate(FALSE);
     Notify(kRefreshAll);
 }
 
-void CCanvasView::CancelText()
+void CCanvasView::CommitText()
 {
     if (!IsTextEditing())
         return;
-    m_textEdit.DestroyWindow();
-    m_editFont.DeleteObject();
-    SetFocus();
-    Invalidate(FALSE);
-    Notify(kRefreshAll);
+
+    TextObject& draft = TextDraft();
+    m_textEdit.GetWindowText(draft.text);
+    const ObjectId id = m_textDraft.id;
+
+    if (id == kNoObject)
+    {
+        // 새 텍스트: 비어 있으면 아무것도 남기지 않는다.
+        if (!draft.text.IsEmpty())
+        {
+            m_doc->PushUndo();
+            m_doc->AddObject(draft);
+        }
+    }
+    else if (const PaintObject* original = std::as_const(*m_doc).FindObject(id))
+    {
+        // 다시 편집: 내용을 다 지우면 객체를 지우고, 바뀐 게 없으면 기록을 남기지 않는다.
+        const TextObject& before = std::get<TextObject>(original->data);
+        const bool changed = draft.text != before.text || draft.color != before.color ||
+            std::memcmp(&draft.font, &before.font, sizeof(LOGFONTW)) != 0;
+        if (draft.text.IsEmpty())
+        {
+            m_doc->PushUndo();
+            m_doc->RemoveObject(id);
+        }
+        else if (changed)
+        {
+            m_doc->PushUndo();
+            *m_doc->FindObject(id) = m_textDraft;
+        }
+    }
+
+    CloseTextEdit();
+}
+
+void CCanvasView::CancelText()
+{
+    if (IsTextEditing())
+        CloseTextEdit();
 }
 
 HBRUSH CCanvasView::OnCtlColor(CDC* pDC, CWnd* pWnd, UINT nCtlColor)
 {
     if (pWnd->GetSafeHwnd() == m_textEdit.GetSafeHwnd())
     {
-        pDC->SetTextColor(m_state->color1);
+        pDC->SetTextColor(TextDraft().color);   // 다시 편집이면 객체의 색
         pDC->SetBkColor(RGB(255, 255, 255));
         return static_cast<HBRUSH>(GetStockObject(WHITE_BRUSH));
     }
@@ -1859,18 +1943,16 @@ void CCanvasView::OnToolChanged()
 
 void CCanvasView::OnStateChanged()
 {
-    // 색이나 글꼴이 바뀌면 편집 중인 글자에도 반영한다.
     if (IsTextEditing())
     {
-        LOGFONT lf = m_state->font;
-        lf.lfHeight = static_cast<LONG>(std::lround(lf.lfHeight * Zoom()));
-        if (lf.lfHeight == 0)
-            lf.lfHeight = -1;
-        m_editFont.DeleteObject();
-        m_editFont.CreateFontIndirect(&lf);
-        m_textEdit.SetFont(&m_editFont);
-        OnTextChanged();
-        m_textEdit.Invalidate();
+        // 새 텍스트는 리본의 글꼴과 색 1을 그대로 따라간다.
+        // 다시 편집 중인 객체는 ApplyStateToSelectedObject로 바뀐 속성만 받는다.
+        if (m_textDraft.id == kNoObject)
+        {
+            TextDraft().font = m_state->font;
+            TextDraft().color = m_state->color1;
+        }
+        UpdateTextEditFont();   // 확대 배율이 바뀌었을 수도 있다.
     }
     Invalidate(FALSE);
 }
@@ -1884,6 +1966,7 @@ void CCanvasView::OnDocumentChanged(bool resetScroll)
         if (GetCapture() == this)
             ReleaseCapture();
     }
+    CancelText();   // 보통은 문서를 바꾸기 전에 확정되어 있다. 남아 있으면 숨긴 객체 표시를 되돌린다.
     m_float.reset();
     m_hasSelection = false;
     m_nudgeStateId = 0;   // 되돌린 뒤의 방향키 이동은 새 기록으로 남긴다.

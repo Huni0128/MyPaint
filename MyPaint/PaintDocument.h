@@ -35,6 +35,8 @@ public:
     ObjectId HitTestObject(CPoint point, int tolerance) const;
     // 객체를 목록에서 뺀다. 호출 전에 PushUndo()를 해 두어야 한다.
     bool RemoveObject(ObjectId id);
+    // 합성 이미지에서 잠시 빼 둘 객체(텍스트를 다시 편집하는 동안 편집 창과 겹쳐 보이지 않게). kNoObject면 모두 그린다.
+    void SetHiddenObject(ObjectId id);
 
     // 수정 직전에 호출해 현재 상태(픽셀 + 객체 목록)를 기록한다.
     void PushUndo();
@@ -75,6 +77,7 @@ private:
     // 비트맵 + 객체를 합친 결과. 객체가 있을 때만 만든다. 크기가 같으면 버퍼를 다시 쓴다.
     ImageOps::ImagePtr m_composite;
     bool m_compositeDirty = true;
+    ObjectId m_hiddenObject = kNoObject;
     std::vector<PaintObject> m_objects;
     // 객체 번호는 기록과 상관없이 계속 늘어난다. 되돌린 뒤 새로 만든 객체도 옛 번호와 겹치지 않는다.
     ObjectId m_nextObjectId = 1;

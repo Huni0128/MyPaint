@@ -118,6 +118,7 @@ private:
     const PaintObject* SelectedObject() const;
     ObjectId ObjectAt(CPoint image) const;
     void SetSelectedObject(ObjectId id);
+    bool IsTextObject(ObjectId id) const;
     void InvalidateSelectedObject();
     void BeginMoveObject(CPoint image);
     void UpdateMoveObject(CPoint image);
@@ -132,8 +133,13 @@ private:
     void UpdateResizeObject(CPoint image);
     void Lift();
     void BeginText(CPoint image);
-    void CreateTextEdit();
+    void EditTextObject(ObjectId id);
+    void OpenTextEdit();
+    void UpdateTextEditFont();
+    void UpdateTextRect(const CString& text);
+    void CloseTextEdit();
     void PositionTextEdit();
+    TextObject& TextDraft() { return std::get<TextObject>(m_textDraft.data); }
 
     Handle HitHandle(CPoint view) const;
     CRect HandleRect(Handle handle) const;
@@ -182,6 +188,9 @@ private:
     CEdit m_textEdit;
     CFont m_editFont;
     CRect m_textRect;                 // 이미지 좌표
+    // 편집 중인 텍스트의 글꼴, 색, 위치. 새 텍스트면 id = kNoObject, 다시 편집이면 그 객체의 번호
+    // (그 객체는 편집하는 동안 합성 이미지에서 빠진다)
+    PaintObject m_textDraft{ kNoObject, TextObject{} };
 
     // 마우스 위치
     bool m_mouseInside = false;

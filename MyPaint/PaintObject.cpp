@@ -156,13 +156,22 @@ bool ApplyStyle(PaintObject& object, StyleProperty property, const PaintState& s
                 const bool changed = assign(style.outline, next.outline);
                 return assign(style.fill, next.fill) || changed;
             }
+            case StyleProperty::Font:
+                return false;
             }
             return false;
         },
         [&](TextObject& text)
         {
-            // 텍스트에는 글자색(색 1)만 있다.
-            return property == StyleProperty::Color1 && assign(text.color, state.color1);
+            // 텍스트에는 글자색(색 1)과 글꼴만 있다.
+            if (property == StyleProperty::Color1)
+                return assign(text.color, state.color1);
+            if (property == StyleProperty::Font && std::memcmp(&text.font, &state.font, sizeof(LOGFONTW)) != 0)
+            {
+                text.font = state.font;
+                return true;
+            }
+            return false;
         },
     }, object.data);
 }

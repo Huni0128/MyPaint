@@ -723,6 +723,7 @@ void CMyPaintDlg::OnTextFont()
     lf.lfQuality = ANTIALIASED_QUALITY;
     m_state.font = lf;
     m_canvas.OnStateChanged();
+    m_canvas.ApplyStateToSelectedObject(StyleProperty::Font);
     Refresh(kRefreshRibbon);
 }
 

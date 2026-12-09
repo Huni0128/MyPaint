@@ -37,8 +37,8 @@ struct PaintObject
 };
 
 // 리본/메뉴에서 바꾼 속성. 선택한 객체에 PaintState의 해당 값을 적용할 때 쓴다.
-// 색 대응은 왼쪽 버튼으로 그릴 때와 같다: 색 1 = 윤곽선(텍스트는 글자색), 색 2 = 채우기
-enum class StyleProperty { Color1, Color2, Width, OutlineFill };
+// 색 대응은 왼쪽 버튼으로 그릴 때와 같다: 색 1 = 윤곽선(텍스트는 글자색), 색 2 = 채우기. 글꼴은 텍스트에만 있다.
+enum class StyleProperty { Color1, Color2, Width, OutlineFill, Font };
 
 // 크기 조절 핸들. 도형은 상자의 모서리 4개 + 변 4개, 선은 두 끝점(Start = p0, End = p1).
 enum class ResizeHandle { None, TopLeft, Top, TopRight, Right, BottomRight, Bottom, BottomLeft, Left, Start, End };

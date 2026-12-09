@@ -108,6 +108,14 @@ bool PaintDocument::RemoveObject(ObjectId id)
     return true;
 }
 
+void PaintDocument::SetHiddenObject(ObjectId id)
+{
+    if (id == m_hiddenObject)
+        return;
+    m_hiddenObject = id;
+    m_compositeDirty = true;
+}
+
 CImage& PaintDocument::Composite()
 {
     if (m_objects.empty())
@@ -134,7 +142,10 @@ void PaintDocument::RebuildComposite()
         CImageDC hdc(*m_composite);
         CDC* dc = CDC::FromHandle(hdc);
         for (const PaintObject& object : m_objects)
-            PaintObjects::Render(*dc, object);
+        {
+            if (object.id != m_hiddenObject)
+                PaintObjects::Render(*dc, object);
+        }
     }
     m_compositeDirty = false;
 }
