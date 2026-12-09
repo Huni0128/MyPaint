@@ -104,6 +104,63 @@ bool HitTest(const PaintObject& object, CPoint point, int tolerance)
     }, object.data);
 }
 
+ObjectPart PartAt(const PaintObject& object, CPoint point, int tolerance, bool emptyInterior)
+{
+    return std::visit(Overloaded{
+        [&](const ShapeObject& shape)
+        {
+            const ShapeStyle& s = shape.style;
+            CRgn outline;
+            if (s.outline && BuildShapeRegion(shape, s.width + 2 * tolerance, false, outline) &&
+                outline.PtInRegion(point))
+            {
+                return ObjectPart::Outline;
+            }
+            // 윤곽선이 없으면 테두리까지 안쪽이다. 선에는 안쪽이 없다.
+            CRgn interior;
+            if (shape.kind != ShapeKind::Line && (s.fill || emptyInterior) &&
+                BuildShapeRegion(shape, 0, true, interior) && interior.PtInRegion(point))
+            {
+                return ObjectPart::Interior;
+            }
+            return ObjectPart::None;
+        },
+        [&](const TextObject&)
+        {
+            return HitTest(object, point, tolerance) ? ObjectPart::Text : ObjectPart::None;
+        },
+    }, object.data);
+}
+
+bool SetPartColor(PaintObject& object, ObjectPart part, COLORREF color)
+{
+    return std::visit(Overloaded{
+        [&](ShapeObject& shape)
+        {
+            ShapeStyle& s = shape.style;
+            if (part == ObjectPart::Outline && s.outlineColor != color)
+            {
+                s.outlineColor = color;
+                return true;
+            }
+            if (part == ObjectPart::Interior && (s.fillColor != color || !s.fill))
+            {
+                s.fillColor = color;
+                s.fill = true;   // 비어 있던 도형의 안쪽을 누르면 채운다.
+                return true;
+            }
+            return false;
+        },
+        [&](TextObject& text)
+        {
+            if (part != ObjectPart::Text || text.color == color)
+                return false;
+            text.color = color;
+            return true;
+        },
+    }, object.data);
+}
+
 void Render(CDC& dc, const PaintObject& object)
 {
     std::visit(Overloaded{

@@ -40,6 +40,9 @@ struct PaintObject
 // 색 대응은 왼쪽 버튼으로 그릴 때와 같다: 색 1 = 윤곽선(텍스트는 글자색), 색 2 = 채우기. 글꼴은 텍스트에만 있다.
 enum class StyleProperty { Color1, Color2, Width, OutlineFill, Font };
 
+// 채우기 도구로 누른 객체의 부분. Outline은 도형의 윤곽선과 선, Text는 글자
+enum class ObjectPart { None, Interior, Outline, Text };
+
 // 크기 조절 핸들. 도형은 상자의 모서리 4개 + 변 4개, 선은 두 끝점(Start = p0, End = p1).
 enum class ResizeHandle { None, TopLeft, Top, TopRight, Right, BottomRight, Bottom, BottomLeft, Left, Start, End };
 
@@ -51,6 +54,12 @@ CRect Bounds(const PaintObject& object);
 // point(이미지 좌표)가 객체를 가리키는지. tolerance만큼 바깥도 맞은 것으로 본다.
 // 채우기가 없는 도형은 윤곽선 근처만 판정하고 안쪽은 비어 있는 것으로 본다.
 bool HitTest(const PaintObject& object, CPoint point, int tolerance);
+
+// 채우기 도구가 point에서 바꿀 부분. 윤곽선이 안쪽보다 우선한다.
+// emptyInterior면 채우기가 꺼진 닫힌 도형의 안쪽(눈에 보이지 않는 부분)도 Interior로 본다.
+ObjectPart PartAt(const PaintObject& object, CPoint point, int tolerance, bool emptyInterior);
+// part의 색을 바꾼다. Interior면 채우기를 켠다. 실제로 바뀌었으면 true
+bool SetPartColor(PaintObject& object, ObjectPart part, COLORREF color);
 
 // 이미지 좌표계 DC에 그린다.
 void Render(CDC& dc, const PaintObject& object);

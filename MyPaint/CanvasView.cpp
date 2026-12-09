@@ -1191,11 +1191,26 @@ void CCanvasView::InvalidatePreview()
 
 void CCanvasView::FillAt(CPoint image, int button)
 {
+    const COLORREF color = (button == 1) ? m_state->color1 : m_state->color2;
+
+    // 객체 위를 누르면 비트맵 대신 그 객체의 해당 부분 색을 바꾼다.
+    ObjectPart part = ObjectPart::None;
+    if (const ObjectId target = FillTargetAt(image, part); target != kNoObject)
+    {
+        PaintObject changed = *std::as_const(*m_doc).FindObject(target);
+        if (!PaintObjects::SetPartColor(changed, part, color))
+            return;   // 이미 같은 색
+        m_doc->PushUndo();
+        *m_doc->FindObject(target) = std::move(changed);
+        Invalidate(FALSE);
+        Notify(kRefreshAll);
+        return;
+    }
+
     if (!InsideImage(image))
         return;
 
     m_doc->PushUndo();
-    const COLORREF color = (button == 1) ? m_state->color1 : m_state->color2;
     if (!ImageOps::FloodFill(m_doc->Image(), image.x, image.y, color))
     {
         m_doc->DiscardLastUndo();   // 같은 색이라 바뀐 것이 없음
@@ -1262,11 +1277,39 @@ const PaintObject* CCanvasView::SelectedObject() const
     return std::as_const(*m_doc).FindObject(m_selectedObject);
 }
 
-ObjectId CCanvasView::ObjectAt(CPoint image) const
+int CCanvasView::HitTolerance() const
 {
     // 화면에서 4px 안쪽이면 맞은 것으로 본다. 확대할수록 이미지 픽셀 기준 허용 범위는 줄어든다.
-    const int tolerance = (std::max)(1, static_cast<int>(std::lround(S(4) / Zoom())));
-    return m_doc->HitTestObject(image, tolerance);
+    return (std::max)(1, static_cast<int>(std::lround(S(4) / Zoom())));
+}
+
+ObjectId CCanvasView::ObjectAt(CPoint image) const
+{
+    return m_doc->HitTestObject(image, HitTolerance());
+}
+
+ObjectId CCanvasView::FillTargetAt(CPoint image, ObjectPart& part) const
+{
+    // 1차: 눈에 보이는 부분(윤곽선, 채운 안쪽, 글자) 중 맨 위
+    // 2차: 그 아래가 비어 있는 도형의 안쪽이면 그 도형 (안쪽을 누르면 배경 전체가 칠해지는 것을 막는다)
+    const auto& objects = m_doc->Objects();
+    const int tolerance = HitTolerance();
+    for (const bool emptyInterior : { false, true })
+    {
+        for (auto it = objects.rbegin(); it != objects.rend(); ++it)
+        {
+            part = PaintObjects::PartAt(*it, image, tolerance, emptyInterior);
+            if (part != ObjectPart::None)
+                return it->id;
+        }
+    }
+    part = ObjectPart::None;
+    return kNoObject;
+}
+
+void CCanvasView::BakeObjectsIn(const CRect& rect)
+{
+    m_doc->MergeObjects(m_doc->ObjectsIntersecting(rect));
 }
 
 bool CCanvasView::IsTextObject(ObjectId id) const
@@ -1479,11 +1522,16 @@ void CCanvasView::UpdateResizeObject(CPoint image)
 
 void CCanvasView::Lift()
 {
-    // 선택한 부분을 떼어 내고 원래 자리는 색 2로 채운다.
+    // 선택 범위와 겹치는 객체를 먼저 비트맵에 굳힌 뒤, 선택한 부분을 떼어 내고 원래 자리는 색 2로 채운다.
+    // 기록 하나에 굳히기와 떼어 내기가 같이 들어가므로 실행 취소 한 번에 객체까지 돌아온다.
+    m_doc->PushUndo();
+    BakeObjectsIn(m_selRect);
     ImageOps::ImagePtr piece = ImageOps::CopyRect(m_doc->Image(), m_selRect, m_state->color2);
     if (!piece)
+    {
+        m_doc->DiscardLastUndo();   // 굳힌 객체도 되돌린다.
         return;
-    m_doc->PushUndo();
+    }
     ImageOps::FillRect(m_doc->Image(), m_selRect, m_state->color2);
     m_float = std::move(piece);
     Notify(kRefreshAll);
@@ -1552,7 +1600,9 @@ void CCanvasView::DeleteSelection()
     }
     else
     {
+        // 들어 올릴 때와 같이 겹치는 객체를 굳힌 뒤 지운다.
         m_doc->PushUndo();
+        BakeObjectsIn(m_selRect);
         ImageOps::FillRect(m_doc->Image(), m_selRect, m_state->color2);
     }
     m_hasSelection = false;

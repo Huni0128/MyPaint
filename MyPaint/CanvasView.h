@@ -124,7 +124,12 @@ private:
     void BeginSelect(CPoint image);
     // 객체 선택, 이동
     const PaintObject* SelectedObject() const;
+    int HitTolerance() const;
     ObjectId ObjectAt(CPoint image) const;
+    // 채우기 도구가 바꿀 객체와 부분. 보이는 부분을 먼저 찾고, 없으면 비어 있는 도형의 안쪽을 찾는다.
+    ObjectId FillTargetAt(CPoint image, ObjectPart& part) const;
+    // 기록 없이 rect와 겹치는 객체를 비트맵에 굳힌다. (픽셀 선택을 들어 올리거나 지우기 전에)
+    void BakeObjectsIn(const CRect& rect);
     void SetSelectedObject(ObjectId id);
     bool IsTextObject(ObjectId id) const;
     // 기록을 남기고 ids를 비트맵에 병합한 뒤 객체 선택을 푼다.

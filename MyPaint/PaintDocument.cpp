@@ -326,3 +326,15 @@ bool PaintDocument::MoveObjectToBack(ObjectId id)
     m_compositeDirty = true;
     return true;
 }
+
+std::vector<ObjectId> PaintDocument::ObjectsIntersecting(const CRect& rect) const
+{
+    std::vector<ObjectId> ids;
+    for (const PaintObject& object : m_objects)
+    {
+        CRect overlap;
+        if (overlap.IntersectRect(PaintObjects::Bounds(object), rect))
+            ids.push_back(object.id);
+    }
+    return ids;
+}
