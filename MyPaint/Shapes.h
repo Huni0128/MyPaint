@@ -1,12 +1,22 @@
 #pragma once
 #include "PaintTypes.h"
 
+struct ShapeStyle
+{
+	COLORREF outlineColor = RGB(0, 0, 0);
+	COLORREF fillColor = RGB(255, 255, 255);
+	bool outline = true;
+	bool fill = false;
+	int width = 1;
+};
+
 // 도형 기하. 캔버스 그리기와 리본 아이콘이 같은 코드를 쓴다.
 namespace Shapes
 {
 // p0, p1을 대각선 끝점으로 하는 상자에 도형을 그린다(끝점 포함).
 // 펜과 브러시는 호출자가 미리 선택해 둔다. NULL_PEN, NULL_BRUSH도 된다.
 void Draw(CDC& dc, ShapeKind kind, CPoint p0, CPoint p1);
+void Render(CDC& dc, ShapeKind kind, CPoint p0, CPoint p1, const ShapeStyle& style);
 
 // Shift 키 보정: 선은 45도 단위, 나머지는 정사각형 상자
 CPoint Constrain(ShapeKind kind, CPoint start, CPoint current);

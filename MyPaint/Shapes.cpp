@@ -133,6 +133,37 @@ void Draw(CDC& dc, ShapeKind kind, CPoint p0, CPoint p1)
     }
 }
 
+void Render(CDC& dc, ShapeKind kind, CPoint p0, CPoint p1, const ShapeStyle& style)
+{
+    CPen pen;
+    if (!style.outline)
+    {
+        pen.CreateStockObject(NULL_PEN);
+    }
+    else if (style.width <= 1)
+    {
+        pen.CreatePen(PS_SOLID, 1, style.outlineColor);
+    }
+    else
+    {
+        LOGBRUSH lb{ BS_SOLID, style.outlineColor, 0 };
+        const DWORD join = UsesMiterJoin(kind) ? PS_JOIN_MITER : PS_JOIN_ROUND;
+        pen.CreatePen(PS_GEOMETRIC | PS_SOLID | PS_ENDCAP_ROUND | join, style.width, &lb);
+    }
+
+    CBrush brush;
+    if (style.fill)
+        brush.CreateSolidBrush(style.fillColor);
+    else
+        brush.CreateStockObject(NULL_BRUSH);
+
+    CPen* oldPen = dc.SelectObject(&pen);
+    CBrush* oldBrush = dc.SelectObject(&brush);
+    Draw(dc, kind, p0, p1);
+    dc.SelectObject(oldBrush);
+    dc.SelectObject(oldPen);
+}
+
 CPoint Constrain(ShapeKind kind, CPoint start, CPoint current)
 {
     const int dx = current.x - start.x;

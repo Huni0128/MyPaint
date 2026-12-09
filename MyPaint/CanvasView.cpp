@@ -1028,43 +1028,17 @@ void CCanvasView::UpdateShape(CPoint image)
 void CCanvasView::DrawShape(CPoint p0, CPoint p1)
 {
     const ShapeKind kind = m_state->shape;
+
+    ShapeStyle style;
     // 왼쪽 버튼: 윤곽선 = 색 1, 채우기 = 색 2 / 오른쪽 버튼은 반대
-    const COLORREF outlineColor = (m_button == 1) ? m_state->color1 : m_state->color2;
-    const COLORREF fillColor = (m_button == 1) ? m_state->color2 : m_state->color1;
-    const bool fill = m_state->fill && kind != ShapeKind::Line;
-    const bool outline = m_state->outline || !fill;
-    const int width = m_state->StrokeWidth();
+    style.outlineColor = (m_button == 1) ? m_state->color1 : m_state->color2;
+    style.fillColor = (m_button == 1) ? m_state->color2 : m_state->color1;
+    style.fill = m_state->fill && kind != ShapeKind::Line;
+    style.outline = m_state->outline || !style.fill;
+    style.width = m_state->StrokeWidth();
 
     CImageDC hdc(m_doc->Image());
-    CDC* dc = CDC::FromHandle(hdc);
-
-    CPen pen;
-    if (!outline)
-    {
-        pen.CreateStockObject(NULL_PEN);
-    }
-    else if (width <= 1)
-    {
-        pen.CreatePen(PS_SOLID, 1, outlineColor);
-    }
-    else
-    {
-        LOGBRUSH lb{ BS_SOLID, outlineColor, 0 };
-        const DWORD join = Shapes::UsesMiterJoin(kind) ? PS_JOIN_MITER : PS_JOIN_ROUND;
-        pen.CreatePen(PS_GEOMETRIC | PS_SOLID | PS_ENDCAP_ROUND | join, width, &lb);
-    }
-
-    CBrush brush;
-    if (fill)
-        brush.CreateSolidBrush(fillColor);
-    else
-        brush.CreateStockObject(NULL_BRUSH);
-
-    CPen* oldPen = dc->SelectObject(&pen);
-    CBrush* oldBrush = dc->SelectObject(&brush);
-    Shapes::Draw(*dc, kind, p0, p1);
-    dc->SelectObject(oldBrush);
-    dc->SelectObject(oldPen);
+    Shapes::Render(*CDC::FromHandle(hdc), kind, p0, p1, style);
 }
 
 // ---------------------------------------------------------------------------
