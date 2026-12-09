@@ -200,6 +200,37 @@ bool FloodFill(CImage& image, int x, int y, COLORREF color)
     return true;
 }
 
+bool FloodFillFrom(CImage& image, CImage& reference, int x, int y, COLORREF color)
+{
+    const int width = image.GetWidth();
+    const int height = image.GetHeight();
+    if (reference.GetWidth() != width || reference.GetHeight() != height)
+        return false;
+
+    // 사본에 칠해 보고, 사본에서 바뀐 픽셀만 image에 옮긴다.
+    ImagePtr filled = Clone(reference);
+    if (!filled || !FloodFill(*filled, x, y, color))
+        return false;
+
+    const uint32_t fill = ToPixel(color);
+    bool changed = false;
+    for (int row = 0; row < height; ++row)
+    {
+        const uint32_t* before = Row(reference, row);
+        const uint32_t* after = Row(*filled, row);
+        uint32_t* dest = Row(image, row);
+        for (int col = 0; col < width; ++col)
+        {
+            if (after[col] != before[col] && (dest[col] & kRgbMask) != fill)
+            {
+                dest[col] = fill;
+                changed = true;
+            }
+        }
+    }
+    return changed;
+}
+
 void FlipHorizontal(CImage& image)
 {
     GdiFlush();

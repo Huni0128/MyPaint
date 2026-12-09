@@ -345,3 +345,21 @@ void PaintDocument::TransformObjects(FlipRotate op, CSize frame)
         PaintObjects::Transform(object, op, frame);
     m_compositeDirty = true;
 }
+
+std::vector<ObjectId> PaintDocument::InsertObjectsAfter(ObjectId after, std::vector<ObjectData> data)
+{
+    std::vector<PaintObject> added;
+    std::vector<ObjectId> ids;
+    for (ObjectData& item : data)
+    {
+        ids.push_back(m_nextObjectId);
+        added.push_back(PaintObject{ m_nextObjectId++, std::move(item) });
+    }
+
+    auto at = std::find_if(m_objects.begin(), m_objects.end(), [&](const PaintObject& o) { return o.id == after; });
+    if (at != m_objects.end())
+        ++at;
+    m_objects.insert(at, std::make_move_iterator(added.begin()), std::make_move_iterator(added.end()));
+    m_compositeDirty = true;
+    return ids;
+}

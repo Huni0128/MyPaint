@@ -1,6 +1,8 @@
 #include "pch.h"
 #include "PaintObject.h"
 #include "TextRender.h"
+#include "Strokes.h"
+#include "ImageOps.h"
 
 namespace PaintObjects
 {
@@ -212,6 +214,176 @@ CRect TextBounds(const TextObject& text)
         std::swap(size.cx, size.cy);
     return CRect(text.origin, size);
 }
+
+// ---- 자유 그리기 자국 ----
+
+// 자국의 한 구간을 그린다. 그리는 중에 비트맵에 바로 그리던 것과 같은 함수를 쓴다.
+void DrawStrokeSegment(CDC& dc, const StrokeObject& stroke, CPoint a, CPoint b)
+{
+    switch (stroke.kind)
+    {
+    case StrokeKind::Pencil:
+        Strokes::DrawSquareLine(dc, a, b, stroke.width, stroke.color);
+        break;
+    case StrokeKind::Brush:
+        Strokes::DrawRoundLine(dc, a, b, stroke.width, stroke.color);
+        break;
+    case StrokeKind::Calligraphy:
+        Strokes::DrawCalligraphy(dc, a, b, Strokes::CalligraphyNib(stroke.width), stroke.color, stroke.nib);
+        break;
+    }
+}
+
+// 첫 점은 점 하나, 그다음부터는 앞 점과 이은 구간 (마우스를 누른 순간부터 그리던 순서 그대로)
+template <class Fn>
+void ForEachSegment(const StrokeObject& stroke, Fn&& fn)
+{
+    for (size_t i = 0; i < stroke.points.size(); ++i)
+        fn(stroke.points[i ? i - 1 : 0], stroke.points[i]);
+}
+
+// 펜이 지나간 점에서 바깥으로 칠하는 거리 (픽셀)
+int StrokeReach(const StrokeObject& stroke)
+{
+    if (stroke.kind == StrokeKind::Calligraphy)
+        return Strokes::CalligraphyHalfNib(Strokes::CalligraphyNib(stroke.width));
+    return stroke.width / 2;
+}
+
+// 지나간 점을 감싸는 사각형 (오른쪽/아래 포함)
+CRect StrokePointBox(const StrokeObject& stroke)
+{
+    if (stroke.points.empty())
+        return CRect();
+    CRect box(stroke.points.front(), stroke.points.front());
+    for (const CPoint& p : stroke.points)
+    {
+        box.left = (std::min)(box.left, p.x);
+        box.top = (std::min)(box.top, p.y);
+        box.right = (std::max)(box.right, p.x);
+        box.bottom = (std::max)(box.bottom, p.y);
+    }
+    return box;
+}
+
+CRect StrokeBounds(const StrokeObject& stroke)
+{
+    if (stroke.points.empty())
+        return CRect();
+    // 펜 모양마다 끝 픽셀이 한두 칸 차이 나므로 넉넉하게 잡는다.
+    CRect box = StrokePointBox(stroke);
+    const int reach = StrokeReach(stroke) + 1;
+    return CRect(box.left - reach, box.top - reach, box.right + reach + 2, box.bottom + reach + 2);
+}
+
+double DistanceSquared(CPoint p, CPoint a, CPoint b)
+{
+    const double dx = b.x - a.x;
+    const double dy = b.y - a.y;
+    const double lengthSq = dx * dx + dy * dy;
+    double t = lengthSq > 0 ? ((p.x - a.x) * dx + (p.y - a.y) * dy) / lengthSq : 0.0;
+    t = std::clamp(t, 0.0, 1.0);
+    const double ex = a.x + t * dx - p.x;
+    const double ey = a.y + t * dy - p.y;
+    return ex * ex + ey * ey;
+}
+
+bool StrokeHitTest(const StrokeObject& stroke, CPoint point, int tolerance)
+{
+    // 펜이 지나간 선에서 펜 반지름(캘리그래피는 펜촉의 반 대각선) + tolerance 안이면 맞은 것
+    const double pen = stroke.kind == StrokeKind::Calligraphy
+        ? StrokeReach(stroke) * 1.4142
+        : (std::max)(1, stroke.width) / 2.0;
+    const double radius = pen + tolerance + 0.5;
+    bool hit = false;
+    ForEachSegment(stroke, [&](CPoint a, CPoint b)
+    {
+        hit = hit || DistanceSquared(point, a, b) <= radius * radius;
+    });
+    return hit;
+}
+
+// ---- 그림 조각 ----
+
+uint32_t Alpha(uint32_t pixel) { return pixel >> 24; }
+
+CSize PieceSize(const ImageObject& piece)
+{
+    return CSize(piece.pixels->GetWidth(), piece.pixels->GetHeight());
+}
+
+CRect PieceRect(const ImageObject& piece)
+{
+    return CRect(piece.origin, PieceSize(piece));
+}
+
+// 모두 비어 있는(알파 0) 32bpp 알파 이미지
+std::shared_ptr<CImage> CreatePiece(int width, int height)
+{
+    auto image = std::make_shared<CImage>();
+    if (width <= 0 || height <= 0 || !image->Create(width, -height, 32, CImage::createAlphaChannel))
+        return nullptr;
+    for (int y = 0; y < height; ++y)
+        std::fill_n(ImageOps::Row(*image, y), width, 0u);
+    return image;
+}
+
+// 고치기 전에 부른다. 실행 취소 기록 등 다른 곳에서도 쓰고 있는 이미지면 복사해서 바꾼다.
+CImage* WritablePixels(ImageObject& piece)
+{
+    if (piece.pixels.use_count() > 1)
+    {
+        const CSize size = PieceSize(piece);
+        std::shared_ptr<CImage> copy = CreatePiece(size.cx, size.cy);
+        if (!copy)
+            return nullptr;
+        for (int y = 0; y < size.cy; ++y)
+            std::copy_n(ImageOps::Row(*piece.pixels, y), size.cx, ImageOps::Row(*copy, y));
+        piece.pixels = std::move(copy);
+    }
+    return piece.pixels.get();
+}
+
+bool ImageHitTest(const ImageObject& piece, CPoint point, int tolerance)
+{
+    // 반투명 가장자리는 빼고, 어느 정도 보이는 픽셀이 tolerance 안에 있으면 맞은 것
+    constexpr uint32_t kVisibleAlpha = 32;
+    const CSize size = PieceSize(piece);
+    const int lx = point.x - piece.origin.x;
+    const int ly = point.y - piece.origin.y;
+    const int w = size.cx;
+    const int h = size.cy;
+    for (int y = (std::max)(0, ly - tolerance); y <= (std::min)(h - 1, ly + tolerance); ++y)
+    {
+        const uint32_t* row = ImageOps::Row(*piece.pixels, y);
+        for (int x = (std::max)(0, lx - tolerance); x <= (std::min)(w - 1, lx + tolerance); ++x)
+        {
+            if (Alpha(row[x]) >= kVisibleAlpha)
+                return true;
+        }
+    }
+    return false;
+}
+
+// 그림 조각을 op대로 돌리거나 뒤집은 새 이미지
+std::shared_ptr<CImage> TransformPixels(const ImageObject& piece, FlipRotate op)
+{
+    const CSize size = PieceSize(piece);
+    const CSize after = FrameAfter(size, op);
+    std::shared_ptr<CImage> result = CreatePiece(after.cx, after.cy);
+    if (!result)
+        return nullptr;
+    for (int y = 0; y < size.cy; ++y)
+    {
+        const uint32_t* src = ImageOps::Row(*piece.pixels, y);
+        for (int x = 0; x < size.cx; ++x)
+        {
+            const CPoint q = MapPoint(CPoint(x, y), op, size);
+            ImageOps::Row(*result, q.y)[q.x] = src[x];
+        }
+    }
+    return result;
+}
 }
 
 CRect Bounds(const PaintObject& object)
@@ -219,6 +391,8 @@ CRect Bounds(const PaintObject& object)
     return std::visit(Overloaded{
         [](const ShapeObject& shape) { return ShapeBounds(shape); },
         [](const TextObject& text) { return TextBounds(text); },
+        [](const StrokeObject& stroke) { return StrokeBounds(stroke); },
+        [](const ImageObject& piece) { return PieceRect(piece); },
     }, object.data);
 }
 
@@ -232,6 +406,8 @@ bool HitTest(const PaintObject& object, CPoint point, int tolerance)
             box.InflateRect(tolerance, tolerance);
             return box.PtInRect(point) != FALSE;
         },
+        [&](const StrokeObject& stroke) { return StrokeHitTest(stroke, point, tolerance); },
+        [&](const ImageObject& piece) { return ImageHitTest(piece, point, tolerance); },
     }, object.data);
 }
 
@@ -259,6 +435,16 @@ ObjectPart PartAt(const PaintObject& object, CPoint point, int tolerance, bool e
         [&](const TextObject&)
         {
             return HitTest(object, point, tolerance) ? ObjectPart::Text : ObjectPart::None;
+        },
+        [&](const StrokeObject& stroke)
+        {
+            // 자국은 선처럼 한 가지 색이라 Outline으로 본다.
+            return StrokeHitTest(stroke, point, tolerance) ? ObjectPart::Outline : ObjectPart::None;
+        },
+        [&](const ImageObject& piece)
+        {
+            // 칠할 픽셀을 바로 누른 경우만 (주변 픽셀을 칠하면 엉뚱한 영역이 바뀐다)
+            return ImageHitTest(piece, point, 0) ? ObjectPart::Pixels : ObjectPart::None;
         },
     }, object.data);
 }
@@ -289,6 +475,14 @@ bool SetPartColor(PaintObject& object, ObjectPart part, COLORREF color)
             text.color = color;
             return true;
         },
+        [&](StrokeObject& stroke)
+        {
+            if (part != ObjectPart::Outline || stroke.color == color)
+                return false;
+            stroke.color = color;
+            return true;
+        },
+        [](ImageObject&) { return false; },   // FillPixels로 칠한다.
     }, object.data);
 }
 
@@ -302,6 +496,11 @@ void Render(CDC& dc, const PaintObject& object)
             const CPoint at = text.orientation.IsIdentity() ? text.origin : CPoint(0, 0);
             TextRender::Draw(dc, text.font, text.color, text.text, at);
         },
+        [&](const StrokeObject& stroke)
+        {
+            ForEachSegment(stroke, [&](CPoint a, CPoint b) { DrawStrokeSegment(dc, stroke, a, b); });
+        },
+        [&](const ImageObject& piece) { piece.pixels->AlphaBlend(dc.GetSafeHdc(), piece.origin.x, piece.origin.y); },
     }, object.data);
 }
 
@@ -310,6 +509,12 @@ void Offset(PaintObject& object, CSize delta)
     std::visit(Overloaded{
         [&](ShapeObject& shape) { shape.p0 += delta; shape.p1 += delta; },
         [&](TextObject& text) { text.origin += delta; },
+        [&](StrokeObject& stroke)
+        {
+            for (CPoint& p : stroke.points)
+                p += delta;
+        },
+        [&](ImageObject& piece) { piece.origin += delta; },
     }, object.data);
 }
 
@@ -331,6 +536,21 @@ void Transform(PaintObject& object, FlipRotate op, CSize frame)
             Apply(text.orientation, op);
             text.origin = area.TopLeft();
         },
+        [&](StrokeObject& stroke)
+        {
+            for (CPoint& p : stroke.points)
+                p = MapPoint(p, op, frame);
+            // 펜촉 기울기는 방향만 바뀐다(크기 1×1 안에서 옮기면 원점이 그대로라 방향만 남는다).
+            stroke.nib = MapPoint(stroke.nib, op, CSize(1, 1));
+        },
+        [&](ImageObject& piece)
+        {
+            std::shared_ptr<CImage> pixels = TransformPixels(piece, op);
+            if (!pixels)
+                return;   // 메모리 부족: 그대로 둔다.
+            piece.origin = MapRect(PieceRect(piece), op, frame).TopLeft();
+            piece.pixels = std::move(pixels);
+        },
     }, object.data);
 }
 
@@ -345,6 +565,12 @@ void TransformInPlace(PaintObject& object, FlipRotate op)
             return CRect(box.left, box.top, box.right + 1, box.bottom + 1);
         },
         [](const TextObject& text) { return TextBounds(text); },
+        [](const StrokeObject& stroke)
+        {
+            const CRect box = StrokePointBox(stroke);
+            return CRect(box.left, box.top, box.right + 1, box.bottom + 1);
+        },
+        [](const ImageObject& piece) { return PieceRect(piece); },
     }, object.data);
 
     Offset(object, CSize(-frame.left, -frame.top));
@@ -353,6 +579,211 @@ void TransformInPlace(PaintObject& object, FlipRotate op)
     Offset(object, CSize(frame.left + (frame.Width() - after.cx) / 2, frame.top + (frame.Height() - after.cy) / 2));
 }
 
+std::optional<ImageObject> ToImage(const PaintObject& object)
+{
+    if (const ImageObject* piece = std::get_if<ImageObject>(&object.data))
+        return *piece;
+
+    const CRect box = Bounds(object);
+    if (box.IsRectEmpty())
+        return std::nullopt;
+
+    // 흰 바탕과 검은 바탕에 한 번씩 그려 보면 픽셀마다 덮은 정도(알파)와 색을 알 수 있다.
+    //   흰 바탕 = 색·a + 255·(1 - a), 검은 바탕 = 색·a  →  a = 1 - (흰 - 검) / 255, 미리 곱한 색 = 검은 바탕 값
+    // 안티앨리어싱된 글자 가장자리도 반투명 픽셀로 그대로 옮겨진다.
+    auto renderOn = [&](COLORREF background) -> ImageOps::ImagePtr
+    {
+        ImageOps::ImagePtr layer = ImageOps::CreateCanvas(box.Width(), box.Height(), background);
+        if (layer)
+        {
+            CImageDC hdc(*layer);
+            CDC* dc = CDC::FromHandle(hdc);
+            const int saved = dc->SaveDC();   // CImage는 DC를 캐시해 다른 이미지와 함께 쓰므로 바꾼 좌표 원점을 되돌려 둔다.
+            dc->SetViewportOrg(-box.left, -box.top);
+            Render(*dc, object);
+            dc->RestoreDC(saved);
+        }
+        return layer;
+    };
+    ImageOps::ImagePtr onWhite = renderOn(RGB(255, 255, 255));
+    ImageOps::ImagePtr onBlack = renderOn(RGB(0, 0, 0));
+    std::shared_ptr<CImage> pixels = CreatePiece(box.Width(), box.Height());
+    if (!onWhite || !onBlack || !pixels)
+        return std::nullopt;
+
+    GdiFlush();
+    bool visible = false;
+    for (int y = 0; y < box.Height(); ++y)
+    {
+        const uint32_t* white = ImageOps::Row(*onWhite, y);
+        const uint32_t* black = ImageOps::Row(*onBlack, y);
+        uint32_t* dest = ImageOps::Row(*pixels, y);
+        for (int x = 0; x < box.Width(); ++x)
+        {
+            int alpha = 255;
+            uint32_t color = 0;
+            for (int shift = 0; shift < 24; shift += 8)
+            {
+                const int w = (white[x] >> shift) & 0xFF;
+                const int b = (black[x] >> shift) & 0xFF;
+                alpha = (std::min)(alpha, 255 - (std::max)(0, w - b));
+            }
+            if (alpha == 0)
+                continue;
+            for (int shift = 0; shift < 24; shift += 8)
+                color |= static_cast<uint32_t>((std::min)(static_cast<int>((black[x] >> shift) & 0xFF), alpha)) << shift;
+            dest[x] = (static_cast<uint32_t>(alpha) << 24) | color;
+            visible = true;
+        }
+    }
+    if (!visible)
+        return std::nullopt;
+    return ImageObject{ box.TopLeft(), std::move(pixels) };
+}
+
+bool EraseAlong(ImageObject& piece, CPoint a, CPoint b, int size)
+{
+    // 지우개가 덮는 모양을 흑백 마스크에 비트맵 지우개와 같은 함수로 그린다.
+    CRect area((std::min)(a.x, b.x), (std::min)(a.y, b.y), (std::max)(a.x, b.x) + 1, (std::max)(a.y, b.y) + 1);
+    area.InflateRect(size + 1, size + 1);
+    if (!area.IntersectRect(area, PieceRect(piece)))
+        return false;
+
+    ImageOps::ImagePtr mask = ImageOps::CreateCanvas(area.Width(), area.Height(), RGB(0, 0, 0));
+    if (!mask)
+        return false;
+    {
+        CImageDC hdc(*mask);
+        CDC* dc = CDC::FromHandle(hdc);
+        const int saved = dc->SaveDC();   // CImage는 DC를 캐시해 다른 이미지와 함께 쓰므로 바꾼 좌표 원점을 되돌려 둔다.
+        dc->SetViewportOrg(-area.left, -area.top);
+        Strokes::DrawSquareLine(*dc, a, b, size, RGB(255, 255, 255));
+        dc->RestoreDC(saved);
+    }
+    GdiFlush();
+
+    // 먼저 지울 픽셀이 있는지 보고, 있을 때만 이미지를 고친다(공유 중이면 복사가 일어나므로).
+    auto forEachCovered = [&](auto&& fn)
+    {
+        for (int y = 0; y < area.Height(); ++y)
+        {
+            const uint32_t* m = ImageOps::Row(*mask, y);
+            const int py = area.top + y - piece.origin.y;
+            for (int x = 0; x < area.Width(); ++x)
+            {
+                if (m[x] & 0xFFFFFF)
+                    fn(area.left + x - piece.origin.x, py);
+            }
+        }
+    };
+    bool any = false;
+    forEachCovered([&](int x, int y) { any = any || ImageOps::Row(*piece.pixels, y)[x] != 0; });
+    if (!any)
+        return false;
+
+    CImage* pixels = WritablePixels(piece);
+    if (!pixels)
+        return false;
+    forEachCovered([&](int x, int y) { ImageOps::Row(*pixels, y)[x] = 0; });
+    return true;
+}
+
+std::vector<ImageObject> SplitPieces(const ImageObject& piece)
+{
+    const CSize size = PieceSize(piece);
+    const int width = size.cx;
+    std::vector<int> label(static_cast<size_t>(width) * size.cy, -1);
+    auto pixelAt = [&](int x, int y) { return ImageOps::Row(*piece.pixels, y)[x]; };
+
+    std::vector<ImageObject> pieces;
+    std::vector<POINT> stack;
+    std::vector<POINT> members;
+    for (int sy = 0; sy < size.cy; ++sy)
+    {
+        for (int sx = 0; sx < width; ++sx)
+        {
+            if (pixelAt(sx, sy) == 0 || label[sy * width + sx] >= 0)
+                continue;
+
+            // 8방향으로 이어진 픽셀을 모은다.
+            const int id = static_cast<int>(pieces.size());
+            members.clear();
+            stack.assign(1, POINT{ sx, sy });
+            label[sy * width + sx] = id;
+            CRect box(sx, sy, sx + 1, sy + 1);
+            while (!stack.empty())
+            {
+                const POINT p = stack.back();
+                stack.pop_back();
+                members.push_back(p);
+                box.left = (std::min)(box.left, static_cast<LONG>(p.x));
+                box.top = (std::min)(box.top, static_cast<LONG>(p.y));
+                box.right = (std::max)(box.right, static_cast<LONG>(p.x + 1));
+                box.bottom = (std::max)(box.bottom, static_cast<LONG>(p.y + 1));
+                for (int dy = -1; dy <= 1; ++dy)
+                {
+                    for (int dx = -1; dx <= 1; ++dx)
+                    {
+                        const int nx = p.x + dx;
+                        const int ny = p.y + dy;
+                        if (nx < 0 || ny < 0 || nx >= width || ny >= size.cy)
+                            continue;
+                        int& l = label[ny * width + nx];
+                        if (l < 0 && pixelAt(nx, ny) != 0)
+                        {
+                            l = id;
+                            stack.push_back({ nx, ny });
+                        }
+                    }
+                }
+            }
+
+            std::shared_ptr<CImage> pixels = CreatePiece(box.Width(), box.Height());
+            if (!pixels)
+                continue;
+            for (const POINT& p : members)
+                ImageOps::Row(*pixels, p.y - box.top)[p.x - box.left] = pixelAt(p.x, p.y);
+            pieces.push_back(ImageObject{ piece.origin + box.TopLeft(), std::move(pixels) });
+        }
+    }
+    return pieces;
+}
+
+bool FillPixels(PaintObject& object, CPoint point, COLORREF color)
+{
+    ImageObject* piece = std::get_if<ImageObject>(&object.data);
+    if (!piece)
+        return false;
+    const CSize size = PieceSize(*piece);
+    const CPoint start = point - piece->origin;
+    if (start.x < 0 || start.y < 0 || start.x >= size.cx || start.y >= size.cy)
+        return false;
+
+    // 알파까지 같은 픽셀만 칠한다. 빈 곳(알파 0)과 반투명 가장자리는 그대로 둔다.
+    const uint32_t target = ImageOps::Row(*piece->pixels, start.y)[start.x];
+    const uint32_t fill = 0xFF000000u | ImageOps::ToPixel(color);
+    if (Alpha(target) == 0 || target == fill)
+        return false;
+
+    CImage* pixels = WritablePixels(*piece);
+    if (!pixels)
+        return false;
+    std::vector<POINT> stack{ POINT{ start.x, start.y } };
+    while (!stack.empty())
+    {
+        const POINT p = stack.back();
+        stack.pop_back();
+        uint32_t& pixel = ImageOps::Row(*pixels, p.y)[p.x];
+        if (pixel != target)
+            continue;
+        pixel = fill;
+        if (p.x > 0) stack.push_back({ p.x - 1, p.y });
+        if (p.x < size.cx - 1) stack.push_back({ p.x + 1, p.y });
+        if (p.y > 0) stack.push_back({ p.x, p.y - 1 });
+        if (p.y < size.cy - 1) stack.push_back({ p.x, p.y + 1 });
+    }
+    return true;
+}
 
 void SetOutlineFill(ShapeStyle& style, ShapeKind kind, bool outline, bool fill)
 {
@@ -407,6 +838,16 @@ bool ApplyStyle(PaintObject& object, StyleProperty property, const PaintState& s
             }
             return false;
         },
+        [&](StrokeObject& stroke)
+        {
+            // 자국에는 색 하나(색 1)와 두께만 있다.
+            if (property == StyleProperty::Color1)
+                return assign(stroke.color, state.color1);
+            if (property == StyleProperty::Width)
+                return assign(stroke.width, state.StrokeWidth());
+            return false;
+        },
+        [](ImageObject&) { return false; },   // 그림 조각에는 바꿀 속성이 없다.
     }, object.data);
 }
 
@@ -421,6 +862,8 @@ std::vector<ResizeHandle> ResizeHandles(const PaintObject& object)
                      ResizeHandle::BottomRight, ResizeHandle::Bottom, ResizeHandle::BottomLeft, ResizeHandle::Left };
         },
         [](const TextObject&) { return std::vector<ResizeHandle>{}; },
+        [](const StrokeObject&) { return std::vector<ResizeHandle>{}; },
+        [](const ImageObject&) { return std::vector<ResizeHandle>{}; },
     }, object.data);
 }
 

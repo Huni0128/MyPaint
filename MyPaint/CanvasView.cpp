@@ -2,6 +2,7 @@
 #include "CanvasView.h"
 #include "PaintDocument.h"
 #include "Shapes.h"
+#include "Strokes.h"
 #include "TextRender.h"
 #include "Resource.h"
 
@@ -18,77 +19,6 @@ constexpr UINT_PTR kAirbrushTimer = 1;
 
 const COLORREF kBackground = RGB(226, 231, 238);
 const COLORREF kShadow = RGB(196, 203, 213);
-
-void DrawPixelLine(CDC& dc, CPoint a, CPoint b, COLORREF color)
-{
-    CPen pen(PS_SOLID, 1, color);
-    CPen* old = dc.SelectObject(&pen);
-    dc.MoveTo(a);
-    dc.LineTo(b);
-    dc.SelectObject(old);
-    dc.SetPixelV(b, color);   // LineTo가 빼먹는 끝점
-}
-
-// 끝이 각진 굵은 선 (연필, 지우개)
-void DrawSquareLine(CDC& dc, CPoint a, CPoint b, int width, COLORREF color)
-{
-    if (width <= 1)
-    {
-        DrawPixelLine(dc, a, b, color);
-        return;
-    }
-
-    LOGBRUSH lb{ BS_SOLID, color, 0 };
-    CPen pen(PS_GEOMETRIC | PS_SOLID | PS_ENDCAP_SQUARE | PS_JOIN_MITER, width, &lb);
-    CPen* old = dc.SelectObject(&pen);
-    dc.MoveTo(a);
-    dc.LineTo(b);
-    dc.SelectObject(old);
-
-    // 길이가 0인 선은 GDI가 그리지 않으므로 끝점에 사각형을 찍는다.
-    const int half = width / 2;
-    dc.FillSolidRect(b.x - half, b.y - half, width, width, color);
-}
-
-// 끝이 둥근 굵은 선 (브러시)
-void DrawRoundLine(CDC& dc, CPoint a, CPoint b, int width, COLORREF color)
-{
-    if (width <= 1)
-    {
-        DrawPixelLine(dc, a, b, color);
-        return;
-    }
-
-    LOGBRUSH lb{ BS_SOLID, color, 0 };
-    CPen pen(PS_GEOMETRIC | PS_SOLID | PS_ENDCAP_ROUND | PS_JOIN_ROUND, width, &lb);
-    CPen* oldPen = dc.SelectObject(&pen);
-    dc.MoveTo(a);
-    dc.LineTo(b);
-
-    CBrush brush(color);
-    CBrush* oldBrush = dc.SelectObject(&brush);
-    dc.SelectStockObject(NULL_PEN);
-    const int half = width / 2;
-    dc.Ellipse(b.x - half, b.y - half, b.x - half + width + 1, b.y - half + width + 1);
-    dc.SelectObject(oldBrush);
-    dc.SelectObject(oldPen);
-}
-
-// 45도로 기울어진 납작한 펜촉 (캘리그라피 펜)
-void DrawCalligraphy(CDC& dc, CPoint a, CPoint b, int nib, COLORREF color)
-{
-    const int d = (std::max)(1, static_cast<int>(std::lround(nib * 0.35)));
-    const CPoint v(d, -d);
-    const CPoint points[] = { a + v, b + v, b - v, a - v };
-
-    CPen pen(PS_SOLID, 1, color);
-    CBrush brush(color);
-    CPen* oldPen = dc.SelectObject(&pen);
-    CBrush* oldBrush = dc.SelectObject(&brush);
-    dc.Polygon(points, 4);
-    dc.SelectObject(oldBrush);
-    dc.SelectObject(oldPen);
-}
 
 void DrawDashedRect(CDC& dc, const CRect& rect)
 {
@@ -465,8 +395,10 @@ void CCanvasView::OnPaint()
         {
             CImageDC hdc(*withPreview);
             CDC* previewDC = CDC::FromHandle(hdc);
+            const int saved = previewDC->SaveDC();   // CImage는 DC를 캐시해 다른 이미지와 함께 쓰므로 바꾼 좌표 원점을 되돌려 둔다.
             previewDC->SetViewportOrg(-ix0, -iy0);   // 이미지 좌표로 그리도록
             PaintObjects::Render(*previewDC, *m_preview);
+            previewDC->RestoreDC(saved);
             source = withPreview.get();
             sourceRect = CRect(CPoint(0, 0), visible.Size());
         }
@@ -927,9 +859,13 @@ void CCanvasView::FinishAction()
 
     switch (action)
     {
+    case Action::Freehand:
+        SplitErasedObjects();   // 지우개로 그림 조각이 된 객체를 조각별로 나눈다(없으면 아무것도 안 함).
+        // 자국 객체는 아래 도형과 같이 추가한다. 에어브러시, 지우개는 m_preview가 없다.
+        [[fallthrough]];
     case Action::Shape:
-        // 드래그 없이 클릭만 했으면 미리보기가 없으므로 기록도 남지 않는다.
-        // 도화지 밖에만 그려진 도형도 보이지 않고 선택할 수도 없으므로 버린다.
+        // 도형은 드래그 없이 클릭만 했으면 미리보기가 없으므로 기록도 남지 않는다.
+        // 도화지 밖에만 그려진 객체는 보이지 않고 선택할 수도 없으므로 버린다.
         if (m_preview && CRect().IntersectRect(PaintObjects::Bounds(*m_preview),
                 CRect(0, 0, m_doc->Width(), m_doc->Height())))
         {
@@ -1001,7 +937,11 @@ void CCanvasView::CancelAction()
     switch (action)
     {
     case Action::Freehand:
-        m_doc->DiscardLastUndo();
+        if (m_preview)
+            m_preview.reset();          // 자국 객체: 아직 문서에 아무것도 남기지 않았다.
+        else
+            m_doc->DiscardLastUndo();   // 에어브러시, 지우개 (그림 조각으로 바꾼 객체도 되돌아간다)
+        m_erasedObjects.clear();
         break;
     case Action::Shape:
         m_preview.reset();   // 아직 문서에 아무것도 남기지 않았다.
@@ -1045,7 +985,6 @@ void CCanvasView::OnTimer(UINT_PTR nIDEvent)
 
 void CCanvasView::BeginFreehand(CPoint image, int button)
 {
-    m_doc->PushUndo();
     if (m_state->tool == Tool::Eraser)
         m_strokeColor = m_state->color2;
     else
@@ -1053,55 +992,152 @@ void CCanvasView::BeginFreehand(CPoint image, int button)
 
     m_last = image;
     StartCapture(Action::Freehand, button);
-    StrokeSegment(image, image);
 
+    // 연필, 브러시, 캘리그래피는 자국 객체로 남긴다. 그리는 동안에는 m_preview에만 점을 모으고
+    // 문서(비트맵, 객체 목록, 기록)는 손을 뗄 때 한 번에 바꾼다.
+    if (const std::optional<StrokeKind> kind = StrokeKindForTool())
+    {
+        StrokeObject stroke;
+        stroke.kind = *kind;
+        stroke.points.push_back(image);
+        stroke.width = m_state->StrokeWidth();
+        stroke.color = m_strokeColor;
+        m_preview = PaintObject{ kNoObject, std::move(stroke) };
+        InvalidateStroke(image, image);
+        return;
+    }
+
+    // 에어브러시와 지우개는 비트맵에 바로 그린다.
+    m_doc->PushUndo();
+    StrokeSegment(image, image);
     if (m_state->tool == Tool::Brush && m_state->brush == BrushKind::Airbrush)
         SetTimer(kAirbrushTimer, 30, nullptr);
 
     Notify(kRefreshAll);
 }
 
+std::optional<StrokeKind> CCanvasView::StrokeKindForTool() const
+{
+    switch (m_state->tool)
+    {
+    case Tool::Pencil:
+        return StrokeKind::Pencil;
+    case Tool::Brush:
+        if (m_state->brush == BrushKind::Round)
+            return StrokeKind::Brush;
+        if (m_state->brush == BrushKind::Calligraphy)
+            return StrokeKind::Calligraphy;
+        return std::nullopt;   // 에어브러시는 객체로 만들지 않는다.
+    default:
+        return std::nullopt;
+    }
+}
+
 void CCanvasView::StrokeSegment(CPoint a, CPoint b)
 {
+    // 자국 객체를 그리는 중이면 점만 더한다.
+    if (StrokeObject* stroke = m_preview ? std::get_if<StrokeObject>(&m_preview->data) : nullptr)
+    {
+        if (stroke->points.back() != b)
+        {
+            stroke->points.push_back(b);
+            InvalidateStroke(a, b);
+        }
+        return;
+    }
+
     if (m_state->tool == Tool::Brush && m_state->brush == BrushKind::Airbrush)
     {
         Spray(b);
         return;
     }
+    if (m_state->tool != Tool::Eraser)
+        return;
 
-    const int width = m_state->StrokeWidth();
-    int reach = width;
+    // 지우개: 지나가는 자리의 객체는 그림 조각으로 바꿔 지우고, 비트맵도 지운다. (기록은 BeginFreehand에서 남겼다)
+    const int size = m_state->EraserSize();
+    EraseObjectsAlong(a, b, size);
     {
         CImageDC hdc(m_doc->Image());
-        CDC* dc = CDC::FromHandle(hdc);
-        switch (m_state->tool)
-        {
-        case Tool::Pencil:
-            DrawSquareLine(*dc, a, b, width, m_strokeColor);
-            break;
-        case Tool::Eraser:
-            reach = m_state->EraserSize();
-            DrawSquareLine(*dc, a, b, reach, m_strokeColor);
-            break;
-        case Tool::Brush:
-            if (m_state->brush == BrushKind::Calligraphy)
-            {
-                reach = (std::max)(4, width * 3);
-                DrawCalligraphy(*dc, a, b, reach, m_strokeColor);
-            }
-            else
-            {
-                DrawRoundLine(*dc, a, b, width, m_strokeColor);
-            }
-            break;
-        default:
-            break;
-        }
+        Strokes::DrawSquareLine(*CDC::FromHandle(hdc), a, b, size, m_strokeColor);
     }
 
     CRect dirty = NormalizedRect(a, b);
-    dirty.InflateRect(reach + 2, reach + 2);
+    dirty.InflateRect(size + 2, size + 2);
     InvalidateImageRect(dirty);
+}
+
+void CCanvasView::InvalidateStroke(CPoint a, CPoint b)
+{
+    const int width = m_state->StrokeWidth();
+    const int reach = (std::max)(width, Strokes::CalligraphyNib(width)) + 2;
+    CRect dirty = NormalizedRect(a, b);
+    dirty.InflateRect(reach, reach);
+    InvalidateImageRect(dirty);
+}
+
+void CCanvasView::EraseObjectsAlong(CPoint a, CPoint b, int size)
+{
+    CRect area = NormalizedRect(a, b);
+    area.InflateRect(size, size);
+    const std::vector<ObjectId> candidates = m_doc->ObjectsIntersecting(area);
+    if (candidates.empty())
+        return;
+
+    // 지우개(한 변이 size인 정사각형)가 지나가는 점들에서 실제로 객체에 닿는지 먼저 본다.
+    // 닿지 않은 도형, 텍스트는 그림으로 바꾸지 않고 그대로 둔다.
+    const int tolerance = size / 2 + 1;
+    const double length = std::hypot(b.x - a.x, b.y - a.y);
+    const int steps = (std::max)(1, static_cast<int>(std::ceil(length / (std::max)(1, size / 2))));
+    for (const ObjectId id : candidates)
+    {
+        const PaintObject* object = std::as_const(*m_doc).FindObject(id);
+        bool touched = false;
+        for (int i = 0; object && !touched && i <= steps; ++i)
+        {
+            const CPoint p(a.x + MulDiv(b.x - a.x, i, steps), a.y + MulDiv(b.y - a.y, i, steps));
+            touched = PaintObjects::HitTest(*object, p, tolerance);
+        }
+        if (!touched)
+            continue;
+
+        // 그림 조각으로 바꿔서 지운다. 실제로 지운 픽셀이 있을 때만 객체를 바꾼다.
+        std::optional<ImageObject> piece = PaintObjects::ToImage(*object);
+        if (!piece || !PaintObjects::EraseAlong(*piece, a, b, size))
+            continue;
+        m_doc->FindObject(id)->data = std::move(*piece);
+        if (std::find(m_erasedObjects.begin(), m_erasedObjects.end(), id) == m_erasedObjects.end())
+            m_erasedObjects.push_back(id);
+    }
+}
+
+void CCanvasView::SplitErasedObjects()
+{
+    // 지우는 동안에는 객체 하나에 구멍만 내고, 손을 뗄 때 떨어진 조각마다 객체를 나눈다.
+    // 첫 조각이 원래 번호와 그리기 순서를 이어받고, 나머지는 바로 위에 차례로 놓인다.
+    for (const ObjectId id : m_erasedObjects)
+    {
+        PaintObject* object = m_doc->FindObject(id);
+        const ImageObject* piece = object ? std::get_if<ImageObject>(&object->data) : nullptr;
+        if (!piece)
+            continue;
+
+        std::vector<ImageObject> pieces = PaintObjects::SplitPieces(*piece);
+        if (pieces.empty())
+        {
+            m_doc->RemoveObject(id);   // 전부 지웠다.
+            if (m_selectedObject == id)
+                SetSelectedObject(kNoObject);
+            continue;
+        }
+        object->data = std::move(pieces.front());
+        std::vector<ObjectData> rest;
+        for (size_t i = 1; i < pieces.size(); ++i)
+            rest.emplace_back(std::move(pieces[i]));
+        if (!rest.empty())
+            m_doc->InsertObjectsAfter(id, std::move(rest));
+    }
+    m_erasedObjects.clear();
 }
 
 void CCanvasView::Spray(CPoint center)
@@ -1198,7 +1234,10 @@ void CCanvasView::FillAt(CPoint image, int button)
     if (const ObjectId target = FillTargetAt(image, part); target != kNoObject)
     {
         PaintObject changed = *std::as_const(*m_doc).FindObject(target);
-        if (!PaintObjects::SetPartColor(changed, part, color))
+        // 그림 조각은 누른 곳과 이어진 같은 색 픽셀을 칠하고, 나머지는 그 부분의 색을 바꾼다.
+        const bool recolored = part == ObjectPart::Pixels ? PaintObjects::FillPixels(changed, image, color)
+                                                          : PaintObjects::SetPartColor(changed, part, color);
+        if (!recolored)
             return;   // 이미 같은 색
         m_doc->PushUndo();
         *m_doc->FindObject(target) = std::move(changed);
@@ -1210,8 +1249,10 @@ void CCanvasView::FillAt(CPoint image, int button)
     if (!InsideImage(image))
         return;
 
+    // 영역은 화면에 보이는 그림(비트맵 + 객체)으로 정하고 비트맵에만 칠한다.
+    // 그래서 자국 객체나 도형으로 둘러싼 곳을 누르면 그 안만 칠해진다.
     m_doc->PushUndo();
-    if (!ImageOps::FloodFill(m_doc->Image(), image.x, image.y, color))
+    if (!ImageOps::FloodFillFrom(m_doc->Image(), m_doc->Composite(), image.x, image.y, color))
     {
         m_doc->DiscardLastUndo();   // 같은 색이라 바뀐 것이 없음
         return;
@@ -2117,6 +2158,8 @@ void CCanvasView::OnDocumentChanged(bool resetScroll)
     if (m_action != Action::None)
     {
         m_action = Action::None;
+        m_preview.reset();   // 그리던 도형/자국
+        m_erasedObjects.clear();
         KillTimer(kAirbrushTimer);
         if (GetCapture() == this)
             ReleaseCapture();

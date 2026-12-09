@@ -116,6 +116,14 @@ private:
 
     void BeginFreehand(CPoint image, int button);
     void StrokeSegment(CPoint a, CPoint b);
+    // 지금 도구로 그리면 남길 자국 종류. 자국 객체로 만들지 않는 도구(에어브러시, 지우개 등)는 없음
+    std::optional<StrokeKind> StrokeKindForTool() const;
+    void InvalidateStroke(CPoint a, CPoint b);
+    // a → b로 지나가는 지우개(한 변 size)에 닿는 객체를 그림 조각으로 바꾸고 덮인 픽셀을 비운다.
+    // 기록은 남기지 않는다(BeginFreehand에서 남겼다). 바뀐 객체는 m_erasedObjects에 모은다.
+    void EraseObjectsAlong(CPoint a, CPoint b, int size);
+    // 지우개를 뗄 때: m_erasedObjects의 그림 조각을 떨어진 조각마다 객체로 나눈다.
+    void SplitErasedObjects();
     void Spray(CPoint center);
     void BeginShape(CPoint image, int button);
     void UpdateShape(CPoint image);
@@ -174,6 +182,7 @@ private:
     Action m_action = Action::None;
     int m_button = 0;                 // 1 = 왼쪽, 2 = 오른쪽
     COLORREF m_strokeColor = 0;
+    std::vector<ObjectId> m_erasedObjects;   // 이번 지우개 드래그로 그림 조각이 된 객체
     CPoint m_last;                    // 자유 그리기 직전 점
     CPoint m_shapeStart, m_shapeEnd;
     // 드래그 중인 도형. 문서에는 없고 화면에만 다른 객체들 위에 그린다. 마우스를 떼면 문서에 추가한다.

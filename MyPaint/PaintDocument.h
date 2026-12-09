@@ -28,6 +28,9 @@ public:
     const std::vector<PaintObject>& Objects() const { return m_objects; }
     // 새 번호를 붙여 맨 위에 추가하고 그 번호를 돌려준다. 호출 전에 PushUndo()를 해 두어야 한다.
     ObjectId AddObject(ObjectData data);
+    // 새 번호를 붙여 after 객체 바로 위에 순서대로 넣고 번호들을 돌려준다(after가 없으면 맨 위).
+    // 넣으면 다른 객체를 가리키던 포인터는 무효가 된다. 호출 전에 PushUndo()를 해 두어야 한다.
+    std::vector<ObjectId> InsertObjectsAfter(ObjectId after, std::vector<ObjectData> data);
     // 번호로 객체를 찾는다. 없으면 nullptr. 고치기 전에 PushUndo()를 해 두어야 한다.
     PaintObject* FindObject(ObjectId id);
     const PaintObject* FindObject(ObjectId id) const;
@@ -46,10 +49,10 @@ public:
     std::vector<ObjectId> ObjectsIntersecting(const CRect& rect) const;
     // 그리는 순서(0 = 맨 아래). 없으면 -1
     int ObjectOrder(ObjectId id) const;
-    // 맨 위 / 맨 아래로 옮긴다. 옮겼으면 true. 호출 전에 PushUndo()를 해 두어야 한다.
     // 크기가 frame이던 이미지 전체를 op대로 돌리거나 뒤집었을 때 모든 객체를 따라 옮긴다.
     // 비트맵은 건드리지 않는다. 호출 전에 PushUndo()를 해 두어야 한다.
     void TransformObjects(FlipRotate op, CSize frame);
+    // 맨 위 / 맨 아래로 옮긴다. 옮겼으면 true. 호출 전에 PushUndo()를 해 두어야 한다.
     bool MoveObjectToFront(ObjectId id);
     bool MoveObjectToBack(ObjectId id);
 

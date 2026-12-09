@@ -36,6 +36,9 @@ COLORREF GetPixelColor(CImage& image, int x, int y);
 void FillRect(CImage& image, const CRect& rect, COLORREF color);
 void Blit(CImage& dest, CImage& source, int x, int y);
 bool FloodFill(CImage& image, int x, int y, COLORREF color);
+// reference(같은 크기)에서 (x, y)와 이어진 같은 색 영역을 찾아 image의 그 픽셀만 칠한다.
+// 화면에 보이는 그림을 경계로 쓰면서 비트맵에만 칠할 때 쓴다. 바뀐 픽셀이 없으면 false
+bool FloodFillFrom(CImage& image, CImage& reference, int x, int y, COLORREF color);
 
 void FlipHorizontal(CImage& image);
 void FlipVertical(CImage& image);

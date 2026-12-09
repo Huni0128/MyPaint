@@ -120,6 +120,7 @@
     <ClInclude Include="ResizeDlg.h" />
     <ClInclude Include="Shapes.h" />
     <ClInclude Include="StatusPanel.h" />
+    <ClInclude Include="Strokes.h" />
     <ClInclude Include="TextRender.h" />
     <ClInclude Include="ToolRibbon.h" />
     <ClInclude Include="framework.h" />
@@ -137,6 +138,7 @@
     <ClCompile Include="ResizeDlg.cpp" />
     <ClCompile Include="Shapes.cpp" />
     <ClCompile Include="StatusPanel.cpp" />
+    <ClCompile Include="Strokes.cpp" />
     <ClCompile Include="TextRender.cpp" />
     <ClCompile Include="ToolRibbon.cpp" />
     <ClCompile Include="pch.cpp">
