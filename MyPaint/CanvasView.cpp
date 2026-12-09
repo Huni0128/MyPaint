@@ -663,8 +663,20 @@ void CCanvasView::OnRButtonUp(UINT /*nFlags*/, CPoint point)
             FinishAction();
         return;
     }
-    if (m_state->tool == Tool::Select)
-        ShowContextMenu(point);
+    if (m_state->tool != Tool::Select)
+        return;
+
+    // 픽셀 선택 영역 밖에서 객체를 누르면 그 객체를 선택하고 객체 메뉴를 함께 보여 준다.
+    const CPoint image = ViewToImage(point);
+    if (!(m_hasSelection && m_selRect.PtInRect(image)))
+    {
+        if (const ObjectId hit = ObjectAt(image); hit != kNoObject)
+        {
+            ClearSelection(true);
+            SetSelectedObject(hit);
+        }
+    }
+    ShowContextMenu(point);
 }
 
 void CCanvasView::BeginAction(CPoint point, int button)
@@ -1573,6 +1585,68 @@ void CCanvasView::ApplyStateToSelectedObject(StyleProperty property)
     Notify(kRefreshAll);   // 제목의 수정 표시, 상태 표시줄(두께가 바뀌면 경계 크기도 바뀜)
 }
 
+void CCanvasView::MergeObjects(const std::vector<ObjectId>& ids)
+{
+    // 병합할 객체가 하나도 없으면 기록도 남기지 않는다.
+    const bool any = std::any_of(ids.begin(), ids.end(),
+        [this](ObjectId id) { return m_doc->ObjectOrder(id) >= 0; });
+    if (!any)
+        return;
+
+    m_doc->PushUndo();
+    m_doc->MergeObjects(ids);
+    SetSelectedObject(kNoObject);
+    Invalidate(FALSE);
+    Notify(kRefreshAll);
+}
+
+bool CCanvasView::HasObjects() const
+{
+    return !m_doc->Objects().empty();
+}
+
+void CCanvasView::MergeAllObjects()
+{
+    MergeObjects(m_doc->ObjectIds());
+}
+
+void CCanvasView::MergeSelectedObject()
+{
+    if (HasObjectSelection())
+        MergeObjects({ m_selectedObject });
+}
+
+bool CCanvasView::CanBringSelectedObjectToFront() const
+{
+    const int order = HasObjectSelection() ? m_doc->ObjectOrder(m_selectedObject) : -1;
+    return order >= 0 && order < static_cast<int>(m_doc->Objects().size()) - 1;
+}
+
+bool CCanvasView::CanSendSelectedObjectToBack() const
+{
+    return HasObjectSelection() && m_doc->ObjectOrder(m_selectedObject) > 0;
+}
+
+void CCanvasView::BringSelectedObjectToFront()
+{
+    if (!CanBringSelectedObjectToFront())
+        return;
+    m_doc->PushUndo();
+    m_doc->MoveObjectToFront(m_selectedObject);
+    Invalidate(FALSE);
+    Notify(kRefreshAll);
+}
+
+void CCanvasView::SendSelectedObjectToBack()
+{
+    if (!CanSendSelectedObjectToBack())
+        return;
+    m_doc->PushUndo();
+    m_doc->MoveObjectToBack(m_selectedObject);
+    Invalidate(FALSE);
+    Notify(kRefreshAll);
+}
+
 bool CCanvasView::CopySelection()
 {
     if (!m_hasSelection)
@@ -1672,6 +1746,12 @@ void CCanvasView::ShowContextMenu(CPoint view)
     menu.AppendMenu(MF_STRING, IDM_FLIP_H, _T("가로로 대칭 이동"));
     menu.AppendMenu(MF_STRING, IDM_FLIP_V, _T("세로로 대칭 이동"));
     menu.AppendMenu(MF_STRING, IDM_IMAGE_INVERT, _T("색 반전"));
+    menu.AppendMenu(MF_SEPARATOR);
+    const auto flag = [](bool enabled) { return MF_STRING | (enabled ? MF_ENABLED : MF_GRAYED); };
+    menu.AppendMenu(flag(CanBringSelectedObjectToFront()), IDM_OBJECT_TO_FRONT, _T("맨 앞으로 가져오기(&F)"));
+    menu.AppendMenu(flag(CanSendSelectedObjectToBack()), IDM_OBJECT_TO_BACK, _T("맨 뒤로 보내기(&B)"));
+    menu.AppendMenu(flag(HasObjectSelection()), IDM_OBJECT_MERGE_SELECTED, _T("선택한 객체 병합(&M)"));
+    menu.AppendMenu(flag(HasObjects()), IDM_OBJECT_MERGE_ALL, _T("객체 병합(&O)"));
 
     ClientToScreen(&view);
     const UINT command = menu.TrackPopupMenu(TPM_LEFTALIGN | TPM_TOPALIGN | TPM_RETURNCMD | TPM_RIGHTBUTTON,

@@ -63,6 +63,7 @@ BEGIN_MESSAGE_MAP(CMyPaintDlg, CDialog)
     ON_COMMAND(IDM_IMAGE_CROP, &CMyPaintDlg::OnImageCrop)
     ON_COMMAND(IDM_IMAGE_RESIZE, &CMyPaintDlg::OnImageResize)
     ON_COMMAND_RANGE(IDM_ROTATE_RIGHT, IDM_IMAGE_INVERT, &CMyPaintDlg::OnImageTransform)
+    ON_COMMAND_RANGE(IDM_OBJECT_MERGE_ALL, IDM_OBJECT_TO_BACK, &CMyPaintDlg::OnObjectCommand)
 
     ON_COMMAND_RANGE(IDM_TOOL_SELECT, IDM_TOOL_MAGNIFIER, &CMyPaintDlg::OnToolCommand)
     ON_COMMAND_RANGE(IDM_BRUSH_FIRST, IDM_BRUSH_FIRST + static_cast<int>(BrushKind::Count) - 1, &CMyPaintDlg::OnBrushCommand)
@@ -297,6 +298,14 @@ bool CMyPaintDlg::IsCommandEnabled(UINT id) const
         return m_doc.CanRedo();
     case IDM_EDIT_DELETE:
         return m_canvas.HasSelection() || m_canvas.HasObjectSelection();
+    case IDM_OBJECT_MERGE_ALL:
+        return m_canvas.HasObjects();
+    case IDM_OBJECT_MERGE_SELECTED:
+        return m_canvas.HasObjectSelection();
+    case IDM_OBJECT_TO_FRONT:
+        return m_canvas.CanBringSelectedObjectToFront();
+    case IDM_OBJECT_TO_BACK:
+        return m_canvas.CanSendSelectedObjectToBack();
     case IDM_EDIT_CUT:
     case IDM_EDIT_COPY:
     case IDM_IMAGE_CROP:
@@ -579,6 +588,20 @@ void CMyPaintDlg::OnImageTransform(UINT nID)
         m_canvas.OnDocumentChanged(false);
     }
     Refresh(kRefreshAll);
+}
+
+void CMyPaintDlg::OnObjectCommand(UINT nID)
+{
+    // 진행 중인 드래그, 텍스트 편집, 떠 있는 선택 영역을 먼저 확정한다. (객체 선택은 유지된다)
+    m_canvas.CommitPending();
+    switch (nID)
+    {
+    case IDM_OBJECT_MERGE_ALL:      m_canvas.MergeAllObjects(); break;
+    case IDM_OBJECT_MERGE_SELECTED: m_canvas.MergeSelectedObject(); break;
+    case IDM_OBJECT_TO_FRONT:       m_canvas.BringSelectedObjectToFront(); break;
+    case IDM_OBJECT_TO_BACK:        m_canvas.SendSelectedObjectToBack(); break;
+    default: break;
+    }
 }
 
 // ---------------------------------------------------------------------------

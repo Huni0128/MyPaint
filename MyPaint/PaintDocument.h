@@ -38,6 +38,16 @@ public:
     // 합성 이미지에서 잠시 빼 둘 객체(텍스트를 다시 편집하는 동안 편집 창과 겹쳐 보이지 않게). kNoObject면 모두 그린다.
     void SetHiddenObject(ObjectId id);
 
+    // ids의 객체를 목록 순서(아래 → 위)대로 비트맵에 그려 넣고 목록에서 뺀다. 없는 번호는 건너뛴다.
+    // 기록은 남기지 않으므로 호출 전에 PushUndo()를 해 두어야 한다. 그려 넣은 개수를 돌려준다.
+    size_t MergeObjects(const std::vector<ObjectId>& ids);
+    std::vector<ObjectId> ObjectIds() const;   // 아래 → 위 순서
+    // 그리는 순서(0 = 맨 아래). 없으면 -1
+    int ObjectOrder(ObjectId id) const;
+    // 맨 위 / 맨 아래로 옮긴다. 옮겼으면 true. 호출 전에 PushUndo()를 해 두어야 한다.
+    bool MoveObjectToFront(ObjectId id);
+    bool MoveObjectToBack(ObjectId id);
+
     // 수정 직전에 호출해 현재 상태(픽셀 + 객체 목록)를 기록한다.
     void PushUndo();
     // 마지막 기록으로 되돌리고 그 기록을 버린다(아무것도 바뀌지 않은 작업 취소용).

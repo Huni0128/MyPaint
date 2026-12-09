@@ -256,3 +256,73 @@ void PaintDocument::TrimHistory()
     while (m_undo.size() > kMaxUndoCount || (m_undo.size() > 1 && totalBytes() > kMaxUndoBytes))
         m_undo.pop_front();
 }
+
+// ---------------------------------------------------------------------------
+// 객체 병합, 순서
+
+size_t PaintDocument::MergeObjects(const std::vector<ObjectId>& ids)
+{
+    const auto picked = [&ids](const PaintObject& object)
+    {
+        return std::find(ids.begin(), ids.end(), object.id) != ids.end();
+    };
+
+    size_t merged = 0;
+    {
+        // 목록 순서대로 그려야 겹친 모양이 화면과 같다.
+        CImageDC hdc(*m_image);
+        CDC* dc = CDC::FromHandle(hdc);
+        for (const PaintObject& object : m_objects)
+        {
+            if (picked(object))
+            {
+                PaintObjects::Render(*dc, object);
+                ++merged;
+            }
+        }
+    }
+    m_objects.erase(std::remove_if(m_objects.begin(), m_objects.end(), picked), m_objects.end());
+    m_compositeDirty = true;
+    return merged;
+}
+
+std::vector<ObjectId> PaintDocument::ObjectIds() const
+{
+    std::vector<ObjectId> ids;
+    ids.reserve(m_objects.size());
+    for (const PaintObject& object : m_objects)
+        ids.push_back(object.id);
+    return ids;
+}
+
+int PaintDocument::ObjectOrder(ObjectId id) const
+{
+    for (size_t i = 0; i < m_objects.size(); ++i)
+    {
+        if (m_objects[i].id == id)
+            return static_cast<int>(i);
+    }
+    return -1;
+}
+
+bool PaintDocument::MoveObjectToFront(ObjectId id)
+{
+    const int order = ObjectOrder(id);
+    if (order < 0 || order == static_cast<int>(m_objects.size()) - 1)
+        return false;
+    // [order]를 맨 끝으로 보내고 나머지는 순서를 유지한다.
+    std::rotate(m_objects.begin() + order, m_objects.begin() + order + 1, m_objects.end());
+    m_compositeDirty = true;
+    return true;
+}
+
+bool PaintDocument::MoveObjectToBack(ObjectId id)
+{
+    const int order = ObjectOrder(id);
+    if (order <= 0)
+        return false;
+    // [order]를 맨 앞으로 보내고 나머지는 순서를 유지한다.
+    std::rotate(m_objects.begin(), m_objects.begin() + order, m_objects.begin() + order + 1);
+    m_compositeDirty = true;
+    return true;
+}

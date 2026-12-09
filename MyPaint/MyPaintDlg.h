@@ -50,6 +50,7 @@ protected:
     afx_msg void OnImageCrop();
     afx_msg void OnImageResize();
     afx_msg void OnImageTransform(UINT nID);
+    afx_msg void OnObjectCommand(UINT nID);
     // 도구, 색
     afx_msg void OnToolCommand(UINT nID);
     afx_msg void OnBrushCommand(UINT nID);

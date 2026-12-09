@@ -34,6 +34,14 @@ public:
     void DeleteSelection();
     // 리본/메뉴에서 바꾼 m_state 값(property)을 선택한 객체에 적용한다. 선택이 없거나 바뀐 게 없으면 아무것도 안 한다.
     void ApplyStateToSelectedObject(StyleProperty property);
+    // 객체 병합 / 순서 변경. 실제로 바뀔 때만 기록을 남긴다.
+    bool HasObjects() const;
+    bool CanBringSelectedObjectToFront() const;
+    bool CanSendSelectedObjectToBack() const;
+    void MergeAllObjects();
+    void MergeSelectedObject();
+    void BringSelectedObjectToFront();
+    void SendSelectedObjectToBack();
     bool CopySelection();
     bool PasteImage(ImageOps::ImagePtr image);
     bool CropToSelection();
@@ -119,6 +127,8 @@ private:
     ObjectId ObjectAt(CPoint image) const;
     void SetSelectedObject(ObjectId id);
     bool IsTextObject(ObjectId id) const;
+    // 기록을 남기고 ids를 비트맵에 병합한 뒤 객체 선택을 푼다.
+    void MergeObjects(const std::vector<ObjectId>& ids);
     void InvalidateSelectedObject();
     void BeginMoveObject(CPoint image);
     void UpdateMoveObject(CPoint image);

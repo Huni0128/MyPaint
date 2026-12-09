@@ -91,12 +91,18 @@
 #define IDM_DD_FILL                     40154
 #define IDM_DD_SIZE                     40155
 
+// 객체
+#define IDM_OBJECT_MERGE_ALL            40200
+#define IDM_OBJECT_MERGE_SELECTED       40201
+#define IDM_OBJECT_TO_FRONT             40202
+#define IDM_OBJECT_TO_BACK              40203
+
 // Next default values for new objects
 //
 #ifdef APSTUDIO_INVOKED
 #ifndef APSTUDIO_READONLY_SYMBOLS
 #define _APS_NEXT_RESOURCE_VALUE        133
-#define _APS_NEXT_COMMAND_VALUE         40200
+#define _APS_NEXT_COMMAND_VALUE         40204
 #define _APS_NEXT_CONTROL_VALUE         1007
 #define _APS_NEXT_SYMED_VALUE           101
 #endif

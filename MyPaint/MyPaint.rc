@@ -135,6 +135,11 @@ BEGIN
         MENUITEM "세로로 대칭 이동(&V)",             IDM_FLIP_V
         MENUITEM SEPARATOR
         MENUITEM "색 반전(&I)\tCtrl+Shift+I",        IDM_IMAGE_INVERT
+        MENUITEM SEPARATOR
+        MENUITEM "맨 앞으로 가져오기(&F)",           IDM_OBJECT_TO_FRONT
+        MENUITEM "맨 뒤로 보내기(&B)",               IDM_OBJECT_TO_BACK
+        MENUITEM "선택한 객체 병합(&M)",             IDM_OBJECT_MERGE_SELECTED
+        MENUITEM "객체 병합(&O)",                    IDM_OBJECT_MERGE_ALL
     END
     POPUP "도구(&T)"
     BEGIN
