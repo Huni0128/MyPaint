@@ -17,4 +17,5 @@
 #include <functional>
 #include <memory>
 #include <random>
+#include <variant>
 #include <vector>

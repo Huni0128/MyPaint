@@ -70,7 +70,8 @@ std::vector<CPoint> PolygonPoints(ShapeKind kind, const Box& b)
     }
 }
 
-void DrawHeart(CDC& dc, const Box& b)
+// 하트 윤곽을 현재 경로에 추가한다. BeginPath ~ EndPath 사이에서 호출해야 한다.
+void AddHeartFigure(CDC& dc, const Box& b)
 {
     // 단위 상자 기준 베지어 곡선 4개
     const CPoint start = b.At(0.5, 0.25);
@@ -81,16 +82,14 @@ void DrawHeart(CDC& dc, const Box& b)
         b.At(1.0, 0.0),  b.At(0.5, 0.0),  b.At(0.5, 0.25),
     };
 
-    dc.BeginPath();
     dc.MoveTo(start);
     dc.PolyBezierTo(curves, static_cast<int>(std::size(curves)));
     dc.CloseFigure();
-    dc.EndPath();
-    dc.StrokeAndFillPath();
-}
 }
 
-void Draw(CDC& dc, ShapeKind kind, CPoint p0, CPoint p1)
+// 도형을 GDI 호출로 내보낸다. 경로 밖에서 부르면 바로 그려지고, 경로 안에서 부르면 경로에 추가된다.
+// 하트는 베지어 경로라서 항상 경로 안에서 불러야 한다.
+void Emit(CDC& dc, ShapeKind kind, CPoint p0, CPoint p1)
 {
     if (kind == ShapeKind::Line)
     {
@@ -121,7 +120,7 @@ void Draw(CDC& dc, ShapeKind kind, CPoint p0, CPoint p1)
         break;
     }
     case ShapeKind::Heart:
-        DrawHeart(dc, box);
+        AddHeartFigure(dc, box);
         break;
     default:
     {
@@ -132,10 +131,28 @@ void Draw(CDC& dc, ShapeKind kind, CPoint p0, CPoint p1)
     }
     }
 }
+}
 
-void Render(CDC& dc, ShapeKind kind, CPoint p0, CPoint p1, const ShapeStyle& style)
+void Draw(CDC& dc, ShapeKind kind, CPoint p0, CPoint p1)
 {
-    CPen pen;
+    if (kind == ShapeKind::Heart)
+    {
+        dc.BeginPath();
+        Emit(dc, kind, p0, p1);
+        dc.EndPath();
+        dc.StrokeAndFillPath();
+        return;
+    }
+    Emit(dc, kind, p0, p1);
+}
+
+void AddPath(CDC& dc, ShapeKind kind, CPoint p0, CPoint p1)
+{
+    Emit(dc, kind, p0, p1);
+}
+
+void CreateOutlinePen(CPen& pen, ShapeKind kind, const ShapeStyle& style)
+{
     if (!style.outline)
     {
         pen.CreateStockObject(NULL_PEN);
@@ -150,6 +167,12 @@ void Render(CDC& dc, ShapeKind kind, CPoint p0, CPoint p1, const ShapeStyle& sty
         const DWORD join = UsesMiterJoin(kind) ? PS_JOIN_MITER : PS_JOIN_ROUND;
         pen.CreatePen(PS_GEOMETRIC | PS_SOLID | PS_ENDCAP_ROUND | join, style.width, &lb);
     }
+}
+
+void Render(CDC& dc, ShapeKind kind, CPoint p0, CPoint p1, const ShapeStyle& style)
+{
+    CPen pen;
+    CreateOutlinePen(pen, kind, style);
 
     CBrush brush;
     if (style.fill)

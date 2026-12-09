@@ -115,6 +115,7 @@
     <ClInclude Include="MyPaint.h" />
     <ClInclude Include="MyPaintDlg.h" />
     <ClInclude Include="PaintDocument.h" />
+    <ClInclude Include="PaintObject.h" />
     <ClInclude Include="PaintTypes.h" />
     <ClInclude Include="ResizeDlg.h" />
     <ClInclude Include="Shapes.h" />
@@ -132,6 +133,7 @@
     <ClCompile Include="MyPaint.cpp" />
     <ClCompile Include="MyPaintDlg.cpp" />
     <ClCompile Include="PaintDocument.cpp" />
+    <ClCompile Include="PaintObject.cpp" />
     <ClCompile Include="ResizeDlg.cpp" />
     <ClCompile Include="Shapes.cpp" />
     <ClCompile Include="StatusPanel.cpp" />
