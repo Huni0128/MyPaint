@@ -1,6 +1,7 @@
 #pragma once
 #include "PaintTypes.h"
 #include "ImageOps.h"
+#include "PaintObject.h"
 
 class PaintDocument;
 
@@ -104,7 +105,8 @@ private:
     void Spray(CPoint center);
     void BeginShape(CPoint image, int button);
     void UpdateShape(CPoint image);
-    void DrawShape(CPoint p0, CPoint p1);
+    ShapeObject MakeShape(CPoint p0, CPoint p1) const;
+    void InvalidatePreview();
     void FillAt(CPoint image, int button);
     void PickColor(CPoint image, int button);
     void BeginSelect(CPoint image);
@@ -131,6 +133,8 @@ private:
     COLORREF m_strokeColor = 0;
     CPoint m_last;                    // 자유 그리기 직전 점
     CPoint m_shapeStart, m_shapeEnd;
+    // 드래그 중인 도형. 문서에는 없고 화면에만 다른 객체들 위에 그린다. 마우스를 떼면 문서에 추가한다.
+    std::optional<PaintObject> m_preview;
 
     // 선택 영역 (이미지 좌표, 오른쪽/아래 경계 제외)
     bool m_hasSelection = false;

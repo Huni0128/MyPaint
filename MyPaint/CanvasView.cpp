@@ -435,7 +435,6 @@ void CCanvasView::OnPaint()
     dc.FillSolidRect(shadow, kShadow);
 
     // 화면에 보이는 부분만 합성 이미지(비트맵 + 객체)에서 잘라 확대해 그린다.
-    CImage& image = m_doc->Composite();
     const double z = Zoom();
     const CPoint o = Origin();
     const int ix0 = (std::max)(0, static_cast<int>(std::floor((client.left - o.x) / z)));
@@ -454,7 +453,24 @@ void CCanvasView::OnPaint()
         {
             dc.SetStretchBltMode(COLORONCOLOR);
         }
-        image.StretchBlt(dc, dest, CRect(ix0, iy0, ix1, iy1), SRCCOPY);
+        // 드래그 중인 도형이 있으면 보이는 부분만 복사해 그 위에 그린다.
+        // 문서의 합성 이미지는 그대로 두므로 드래그 중에는 큰 이미지 전체를 다시 만들지 않는다.
+        const CRect visible(ix0, iy0, ix1, iy1);
+        CImage* source = &m_doc->Composite();
+        CRect sourceRect = visible;
+        ImageOps::ImagePtr withPreview;
+        if (m_preview)
+            withPreview = ImageOps::CopyRect(*source, visible, ImageOps::kWhite);
+        if (withPreview)
+        {
+            CImageDC hdc(*withPreview);
+            CDC* previewDC = CDC::FromHandle(hdc);
+            previewDC->SetViewportOrg(-ix0, -iy0);   // 이미지 좌표로 그리도록
+            PaintObjects::Render(*previewDC, *m_preview);
+            source = withPreview.get();
+            sourceRect = CRect(CPoint(0, 0), visible.Size());
+        }
+        source->StretchBlt(dc, dest, sourceRect, SRCCOPY);
 
         // 눈금선 (400% 이상에서만)
         if (m_state->showGrid && z >= 4.0)
@@ -843,8 +859,15 @@ void CCanvasView::FinishAction()
     switch (action)
     {
     case Action::Shape:
-        if (m_shapeStart == m_shapeEnd)
-            m_doc->DiscardLastUndo();   // 드래그 없이 클릭만 했으면 기록을 남기지 않는다.
+        // 드래그 없이 클릭만 했으면 미리보기가 없으므로 기록도 남지 않는다.
+        // 도화지 밖에만 그려진 도형도 보이지 않고 선택할 수도 없으므로 버린다.
+        if (m_preview && CRect().IntersectRect(PaintObjects::Bounds(*m_preview),
+                CRect(0, 0, m_doc->Width(), m_doc->Height())))
+        {
+            m_doc->PushUndo();
+            m_doc->AddObject(std::move(m_preview->data));
+        }
+        m_preview.reset();
         break;
 
     case Action::Selecting:
@@ -884,8 +907,10 @@ void CCanvasView::CancelAction()
     switch (action)
     {
     case Action::Freehand:
-    case Action::Shape:
         m_doc->DiscardLastUndo();
+        break;
+    case Action::Shape:
+        m_preview.reset();   // 아직 문서에 아무것도 남기지 않았다.
         break;
     case Action::Selecting:
         m_hasSelection = false;
@@ -1004,10 +1029,13 @@ void CCanvasView::Spray(CPoint center)
 // ---------------------------------------------------------------------------
 // 도형
 
+// 드래그 중에는 문서(비트맵, 객체 목록, 기록)를 건드리지 않고 m_preview만 바꾼다.
+// 마우스를 떼면(FinishAction) 그때 기록을 남기고 객체를 추가한다.
+
 void CCanvasView::BeginShape(CPoint image, int button)
 {
-    m_doc->PushUndo();
     m_shapeStart = m_shapeEnd = image;
+    m_preview.reset();
     StartCapture(Action::Shape, button);
 }
 
@@ -1019,27 +1047,40 @@ void CCanvasView::UpdateShape(CPoint image)
     if (end == m_shapeEnd)
         return;
 
+    InvalidatePreview();   // 이전 모양 영역
     m_shapeEnd = end;
-    m_doc->RestoreFromLastUndo();   // 직전 미리보기를 지우고 다시 그린다.
     if (m_shapeStart != m_shapeEnd)
-        DrawShape(m_shapeStart, m_shapeEnd);
-    Invalidate(FALSE);
+        m_preview = PaintObject{ kNoObject, MakeShape(m_shapeStart, m_shapeEnd) };
+    else
+        m_preview.reset();
+    InvalidatePreview();   // 새 모양 영역
 }
 
-void CCanvasView::DrawShape(CPoint p0, CPoint p1)
+ShapeObject CCanvasView::MakeShape(CPoint p0, CPoint p1) const
 {
-    const ShapeKind kind = m_state->shape;
+    ShapeObject shape;
+    shape.kind = m_state->shape;
+    shape.p0 = p0;
+    shape.p1 = p1;
 
-    ShapeStyle style;
+    ShapeStyle& style = shape.style;
     // 왼쪽 버튼: 윤곽선 = 색 1, 채우기 = 색 2 / 오른쪽 버튼은 반대
     style.outlineColor = (m_button == 1) ? m_state->color1 : m_state->color2;
     style.fillColor = (m_button == 1) ? m_state->color2 : m_state->color1;
-    style.fill = m_state->fill && kind != ShapeKind::Line;
+    style.fill = m_state->fill && shape.kind != ShapeKind::Line;
     style.outline = m_state->outline || !style.fill;
     style.width = m_state->StrokeWidth();
+    return shape;
+}
 
-    CImageDC hdc(m_doc->Image());
-    Shapes::Render(*CDC::FromHandle(hdc), kind, p0, p1, style);
+void CCanvasView::InvalidatePreview()
+{
+    if (m_preview)
+    {
+        CRect bounds = PaintObjects::Bounds(*m_preview);
+        bounds.InflateRect(1, 1);   // 확대 시 경계 픽셀 반올림 여유
+        InvalidateImageRect(bounds);
+    }
 }
 
 // ---------------------------------------------------------------------------
