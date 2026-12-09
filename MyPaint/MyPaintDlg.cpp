@@ -530,16 +530,31 @@ void CMyPaintDlg::OnImageResize()
         return;
 
     CWaitCursor wait;
-    ImageOps::ImagePtr resized = ImageOps::Resample(m_doc.Image(), dlg.NewWidth(), dlg.NewHeight());
-    if (!resized)
+    const int width = dlg.NewWidth();
+    const int height = dlg.NewHeight();
+    if (!TransformWholeImage([=](CImage& image) { return ImageOps::Resample(image, width, height); }))
     {
         AfxMessageBox(_T("메모리가 부족해 크기를 바꾸지 못했습니다."), MB_ICONERROR);
         return;
     }
-    m_doc.PushUndo();
-    m_doc.ReplaceImage(std::move(resized));
-    m_canvas.OnDocumentChanged(false);
     Refresh(kRefreshAll);
+}
+
+bool CMyPaintDlg::TransformWholeImage(const std::function<ImageOps::ImagePtr(CImage&)>& transform)
+{
+    // 객체는 이미지 좌표에 남아 있으므로 비트맵만 바꾸면 어긋난다. 먼저 모두 굳힌다.
+    // 굳히기와 변환이 같은 기록에 들어가므로 실행 취소 한 번에 객체까지 돌아온다.
+    m_doc.PushUndo();
+    m_doc.MergeObjects(m_doc.ObjectIds());
+    ImageOps::ImagePtr result = transform(m_doc.Image());
+    if (!result)
+    {
+        m_doc.DiscardLastUndo();
+        return false;
+    }
+    m_doc.ReplaceImage(std::move(result));
+    m_canvas.OnDocumentChanged(false);
+    return true;
 }
 
 void CMyPaintDlg::OnImageTransform(UINT nID)
@@ -580,12 +595,8 @@ void CMyPaintDlg::OnImageTransform(UINT nID)
     else
     {
         CWaitCursor wait;
-        ImageOps::ImagePtr result = transform(m_doc.Image());
-        if (!result)
+        if (!TransformWholeImage(transform))
             return;
-        m_doc.PushUndo();
-        m_doc.ReplaceImage(std::move(result));
-        m_canvas.OnDocumentChanged(false);
     }
     Refresh(kRefreshAll);
 }

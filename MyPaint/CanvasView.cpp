@@ -1753,18 +1753,24 @@ bool CCanvasView::CropToSelection()
     if (!m_hasSelection)
         return false;
 
+    // 자르면 좌표 원점이 바뀌어 객체가 어긋나므로 남은 객체를 모두 굳힌다.
     ImageOps::ImagePtr cropped;
     if (m_float)
     {
-        cropped = std::move(m_float);   // Lift에서 이미 기록을 남겼다.
+        // 들어 올릴 때 기록을 남겼고 선택 범위의 객체는 이미 굳혔다. 떠 있는 조각만 남기므로
+        // 나머지 객체는 잘려 나가지만, 같은 기록 안이라 실행 취소하면 함께 돌아온다.
+        m_doc->MergeObjects(m_doc->ObjectIds());
+        cropped = std::move(m_float);
     }
     else
     {
+        m_doc->PushUndo();
+        m_doc->MergeObjects(m_doc->ObjectIds());
         CRect area;
         area.IntersectRect(m_selRect, CRect(0, 0, m_doc->Width(), m_doc->Height()));
         cropped = ImageOps::CopyRect(m_doc->Image(), area, ImageOps::kWhite);
-        if (cropped)
-            m_doc->PushUndo();
+        if (!cropped)
+            m_doc->DiscardLastUndo();   // 굳힌 객체도 되돌린다.
     }
     if (!cropped)
         return false;
