@@ -32,6 +32,8 @@ public:
     void CancelText();
     void SelectAll();
     void DeleteSelection();
+    // 리본/메뉴에서 바꾼 m_state 값(property)을 선택한 객체에 적용한다. 선택이 없거나 바뀐 게 없으면 아무것도 안 한다.
+    void ApplyStateToSelectedObject(StyleProperty property);
     bool CopySelection();
     bool PasteImage(ImageOps::ImagePtr image);
     bool CropToSelection();

@@ -615,6 +615,7 @@ void CMyPaintDlg::OnSizeCommand(UINT nID)
 {
     m_state.sizeIndex = static_cast<int>(nID - IDM_SIZE_FIRST);
     m_canvas.OnStateChanged();
+    m_canvas.ApplyStateToSelectedObject(StyleProperty::Width);
     Refresh(kRefreshRibbon);
 }
 
@@ -634,6 +635,7 @@ void CMyPaintDlg::OnOutlineFillCommand(UINT nID)
     case IDM_FILL_SOLID:    m_state.fill = true; break;
     default: break;
     }
+    m_canvas.ApplyStateToSelectedObject(StyleProperty::OutlineFill);
     Refresh(kRefreshRibbon);
 }
 
@@ -651,8 +653,15 @@ LRESULT CMyPaintDlg::OnPalettePick(WPARAM wParam, LPARAM lParam)
     else
         m_state.ActiveColor() = color;
     m_canvas.OnStateChanged();
+    // 오른쪽 클릭은 항상 색 2, 왼쪽 클릭은 지금 고른 색 칸
+    m_canvas.ApplyStateToSelectedObject(lParam ? StyleProperty::Color2 : ActiveColorProperty());
     Refresh(kRefreshRibbon);
     return 0;
+}
+
+StyleProperty CMyPaintDlg::ActiveColorProperty() const
+{
+    return m_state.activeColor == 1 ? StyleProperty::Color1 : StyleProperty::Color2;
 }
 
 void CMyPaintDlg::OnSwapColors()
@@ -691,6 +700,7 @@ void CMyPaintDlg::OnEditColors()
     m_state.ActiveColor() = color;
     AddCustomColor(color);
     m_canvas.OnStateChanged();
+    m_canvas.ApplyStateToSelectedObject(ActiveColorProperty());
     Refresh(kRefreshRibbon);
 }
 

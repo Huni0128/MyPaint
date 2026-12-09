@@ -1147,8 +1147,7 @@ ShapeObject CCanvasView::MakeShape(CPoint p0, CPoint p1) const
     // 왼쪽 버튼: 윤곽선 = 색 1, 채우기 = 색 2 / 오른쪽 버튼은 반대
     style.outlineColor = (m_button == 1) ? m_state->color1 : m_state->color2;
     style.fillColor = (m_button == 1) ? m_state->color2 : m_state->color1;
-    style.fill = m_state->fill && shape.kind != ShapeKind::Line;
-    style.outline = m_state->outline || !style.fill;
+    PaintObjects::SetOutlineFill(style, shape.kind, m_state->outline, m_state->fill);
     style.width = m_state->StrokeWidth();
     return shape;
 }
@@ -1529,6 +1528,23 @@ void CCanvasView::DeleteSelection()
     m_hasSelection = false;
     Invalidate(FALSE);
     Notify(kRefreshAll);
+}
+
+void CCanvasView::ApplyStateToSelectedObject(StyleProperty property)
+{
+    const PaintObject* selected = SelectedObject();
+    if (!selected)
+        return;
+
+    // 사본에 먼저 적용해 보고, 실제로 바뀔 때만 기록을 남기고 문서를 고친다.
+    PaintObject changed = *selected;
+    if (!PaintObjects::ApplyStyle(changed, property, *m_state))
+        return;
+
+    m_doc->PushUndo();
+    *m_doc->FindObject(m_selectedObject) = std::move(changed);
+    Invalidate(FALSE);
+    Notify(kRefreshAll);   // 제목의 수정 표시, 상태 표시줄(두께가 바뀌면 경계 크기도 바뀜)
 }
 
 bool CCanvasView::CopySelection()

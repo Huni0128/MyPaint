@@ -120,6 +120,53 @@ void Offset(PaintObject& object, CSize delta)
     }, object.data);
 }
 
+void SetOutlineFill(ShapeStyle& style, ShapeKind kind, bool outline, bool fill)
+{
+    style.fill = fill && kind != ShapeKind::Line;
+    style.outline = outline || !style.fill;
+}
+
+bool ApplyStyle(PaintObject& object, StyleProperty property, const PaintState& state)
+{
+    // 값을 바꾸고 달라졌는지 알려 준다.
+    auto assign = [](auto& field, const auto& value)
+    {
+        if (field == value)
+            return false;
+        field = value;
+        return true;
+    };
+
+    return std::visit(Overloaded{
+        [&](ShapeObject& shape)
+        {
+            ShapeStyle& style = shape.style;
+            switch (property)
+            {
+            case StyleProperty::Color1:
+                return assign(style.outlineColor, state.color1);
+            case StyleProperty::Color2:
+                return assign(style.fillColor, state.color2);
+            case StyleProperty::Width:
+                return assign(style.width, state.StrokeWidth());
+            case StyleProperty::OutlineFill:
+            {
+                ShapeStyle next = style;
+                SetOutlineFill(next, shape.kind, state.outline, state.fill);
+                const bool changed = assign(style.outline, next.outline);
+                return assign(style.fill, next.fill) || changed;
+            }
+            }
+            return false;
+        },
+        [&](TextObject& text)
+        {
+            // 텍스트에는 글자색(색 1)만 있다.
+            return property == StyleProperty::Color1 && assign(text.color, state.color1);
+        },
+    }, object.data);
+}
+
 std::vector<ResizeHandle> ResizeHandles(const PaintObject& object)
 {
     return std::visit(Overloaded{

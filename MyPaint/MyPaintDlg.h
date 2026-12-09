@@ -85,6 +85,8 @@ private:
     bool SaveTo(const CString& path);
     bool OpenFile(const CString& path);
     void AddCustomColor(COLORREF color);
+    // 팔레트 왼쪽 클릭, 색 편집이 바꾸는 색(색 1 또는 색 2)
+    StyleProperty ActiveColorProperty() const;
     HICON CreateAppIcon(int size);
 
     PaintDocument m_doc;

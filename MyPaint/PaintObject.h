@@ -36,6 +36,10 @@ struct PaintObject
     ObjectData data;
 };
 
+// 리본/메뉴에서 바꾼 속성. 선택한 객체에 PaintState의 해당 값을 적용할 때 쓴다.
+// 색 대응은 왼쪽 버튼으로 그릴 때와 같다: 색 1 = 윤곽선(텍스트는 글자색), 색 2 = 채우기
+enum class StyleProperty { Color1, Color2, Width, OutlineFill };
+
 // 크기 조절 핸들. 도형은 상자의 모서리 4개 + 변 4개, 선은 두 끝점(Start = p0, End = p1).
 enum class ResizeHandle { None, TopLeft, Top, TopRight, Right, BottomRight, Bottom, BottomLeft, Left, Start, End };
 
@@ -53,6 +57,14 @@ void Render(CDC& dc, const PaintObject& object);
 
 // 객체 전체를 delta만큼 옮긴다.
 void Offset(PaintObject& object, CSize delta);
+
+// state의 property 값을 객체에 적용한다. 그 속성이 없는 종류(예: 텍스트의 두께)는 그대로 둔다.
+// 실제로 바뀌었으면 true
+bool ApplyStyle(PaintObject& object, StyleProperty property, const PaintState& state);
+
+// 도형을 새로 그릴 때와 같은 규칙으로 윤곽선/채우기 여부를 정한다.
+// 선은 채우기가 없고, 채우기가 없으면 윤곽선은 항상 켠다(아무것도 안 보이는 도형 방지).
+void SetOutlineFill(ShapeStyle& style, ShapeKind kind, bool outline, bool fill);
 
 // 객체가 가진 핸들 목록. 크기를 조절할 수 없는 종류(텍스트)는 비어 있다.
 std::vector<ResizeHandle> ResizeHandles(const PaintObject& object);
