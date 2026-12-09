@@ -15,6 +15,8 @@ public:
     // 상태 조회
     bool HasSelection() const { return m_hasSelection; }
     bool HasFloating() const { return static_cast<bool>(m_float); }
+    // 선택 도구로 고른 객체가 있는지 (픽셀 선택 영역과 동시에 있지 않다)
+    bool HasObjectSelection() const { return SelectedObject() != nullptr; }
     bool IsTextEditing() const { return m_textEdit.GetSafeHwnd() != nullptr; }
     bool IsTextEditFocused() const;
     bool GetCursorImagePos(CPoint& pos) const;
@@ -70,7 +72,7 @@ protected:
     DECLARE_MESSAGE_MAP()
 
 private:
-    enum class Action { None, Freehand, Shape, Selecting, MovingSelection, ResizeCanvas };
+    enum class Action { None, Freehand, Shape, Selecting, MovingSelection, MovingObject, ResizeCanvas };
     enum class Handle { None, Right, Bottom, Corner };
 
     int S(int value) const { return MulDiv(value, m_dpi, 96); }
@@ -110,6 +112,14 @@ private:
     void FillAt(CPoint image, int button);
     void PickColor(CPoint image, int button);
     void BeginSelect(CPoint image);
+    // 객체 선택, 이동
+    const PaintObject* SelectedObject() const;
+    ObjectId ObjectAt(CPoint image) const;
+    void SetSelectedObject(ObjectId id);
+    void InvalidateSelectedObject();
+    void BeginMoveObject(CPoint image);
+    void UpdateMoveObject(CPoint image);
+    void NudgeSelectedObject(CSize delta);
     void Lift();
     void BeginText(CPoint image);
     void CreateTextEdit();
@@ -143,6 +153,13 @@ private:
     CPoint m_dragOffset;
     CPoint m_moveOrigin;
     ImageOps::ImagePtr m_float;       // 들어 올린 선택 영역
+
+    // 선택한 객체. 번호로 기억하므로 실행 취소로 객체가 사라지면 선택도 보이지 않는다.
+    ObjectId m_selectedObject = kNoObject;
+    CPoint m_objectDragStart;         // 끌기 시작한 점 (이미지 좌표)
+    CSize m_objectMoved;              // 끌기 시작한 뒤 지금까지 옮긴 양
+    bool m_objectMovePushed = false;  // 이번 끌기에서 기록을 남겼는지
+    unsigned m_nudgeStateId = 0;      // 방향키 이동 직후의 문서 상태 번호 (연속 이동을 한 기록으로 묶음)
 
     // 캔버스 크기 조절 핸들
     Handle m_handle = Handle::None;

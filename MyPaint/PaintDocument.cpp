@@ -86,6 +86,28 @@ const PaintObject* PaintDocument::FindObject(ObjectId id) const
     return nullptr;
 }
 
+ObjectId PaintDocument::HitTestObject(CPoint point, int tolerance) const
+{
+    // 뒤쪽이 위에 그려지므로 뒤에서부터 찾는다.
+    for (auto it = m_objects.rbegin(); it != m_objects.rend(); ++it)
+    {
+        if (PaintObjects::HitTest(*it, point, tolerance))
+            return it->id;
+    }
+    return kNoObject;
+}
+
+bool PaintDocument::RemoveObject(ObjectId id)
+{
+    const auto it = std::find_if(m_objects.begin(), m_objects.end(),
+        [id](const PaintObject& object) { return object.id == id; });
+    if (it == m_objects.end())
+        return false;
+    m_objects.erase(it);
+    m_compositeDirty = true;
+    return true;
+}
+
 CImage& PaintDocument::Composite()
 {
     if (m_objects.empty())

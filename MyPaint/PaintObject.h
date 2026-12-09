@@ -47,4 +47,7 @@ bool HitTest(const PaintObject& object, CPoint point, int tolerance);
 
 // 이미지 좌표계 DC에 그린다.
 void Render(CDC& dc, const PaintObject& object);
+
+// 객체 전체를 delta만큼 옮긴다.
+void Offset(PaintObject& object, CSize delta);
 }

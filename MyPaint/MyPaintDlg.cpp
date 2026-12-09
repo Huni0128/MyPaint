@@ -295,9 +295,10 @@ bool CMyPaintDlg::IsCommandEnabled(UINT id) const
         return m_doc.CanUndo() || m_canvas.IsTextEditing();
     case IDM_EDIT_REDO:
         return m_doc.CanRedo();
+    case IDM_EDIT_DELETE:
+        return m_canvas.HasSelection() || m_canvas.HasObjectSelection();
     case IDM_EDIT_CUT:
     case IDM_EDIT_COPY:
-    case IDM_EDIT_DELETE:
     case IDM_IMAGE_CROP:
         return m_canvas.HasSelection();
     case IDM_EDIT_PASTE:

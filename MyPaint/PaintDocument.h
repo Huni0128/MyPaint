@@ -31,6 +31,10 @@ public:
     // 번호로 객체를 찾는다. 없으면 nullptr. 고치기 전에 PushUndo()를 해 두어야 한다.
     PaintObject* FindObject(ObjectId id);
     const PaintObject* FindObject(ObjectId id) const;
+    // point(이미지 좌표)를 가리키는 맨 위 객체의 번호. 없으면 kNoObject
+    ObjectId HitTestObject(CPoint point, int tolerance) const;
+    // 객체를 목록에서 뺀다. 호출 전에 PushUndo()를 해 두어야 한다.
+    bool RemoveObject(ObjectId id);
 
     // 수정 직전에 호출해 현재 상태(픽셀 + 객체 목록)를 기록한다.
     void PushUndo();
@@ -45,6 +49,8 @@ public:
     bool CanRedo() const { return !m_redo.empty(); }
 
     bool IsModified() const { return m_stateId != m_savedId; }
+    // 현재 상태 번호. 기록을 남기거나 되돌릴 때마다 바뀐다(연속 동작을 한 기록으로 묶을 때 비교용).
+    unsigned StateId() const { return m_stateId; }
     const CString& Path() const { return m_path; }
     CString DisplayName() const;
 

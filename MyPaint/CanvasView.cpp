@@ -522,6 +522,14 @@ void CCanvasView::DrawOverlays(CDC& dc)
         DrawDashedRect(dc, r);
     }
 
+    // 선택한 객체의 경계
+    if (const PaintObject* object = SelectedObject())
+    {
+        CRect r = ImageToView(PaintObjects::Bounds(*object));
+        r.InflateRect(S(3), S(3));
+        DrawDashedRect(dc, r);
+    }
+
     if (IsTextEditing())
     {
         CRect r = ImageToView(m_textRect);
@@ -766,6 +774,10 @@ void CCanvasView::OnMouseMove(UINT /*nFlags*/, CPoint point)
         break;
     }
 
+    case Action::MovingObject:
+        UpdateMoveObject(image);
+        break;
+
     case Action::ResizeCanvas:
     {
         CSize size(m_doc->Width(), m_doc->Height());
@@ -820,7 +832,9 @@ BOOL CCanvasView::OnSetCursor(CWnd* pWnd, UINT nHitTest, UINT message)
         switch (m_state->tool)
         {
         case Tool::Select:
-            cursor = (m_hasSelection && m_selRect.PtInRect(image)) ? IDC_SIZEALL : IDC_CROSS;
+            // 옮길 수 있는 것(선택 영역 안쪽, 객체) 위에서는 이동 커서
+            cursor = ((m_hasSelection && m_selRect.PtInRect(image)) || ObjectAt(image) != kNoObject)
+                ? IDC_SIZEALL : IDC_CROSS;
             break;
         case Tool::Text:
             cursor = IDC_IBEAM;
@@ -874,6 +888,12 @@ void CCanvasView::FinishAction()
         m_hasSelection = m_selRect.Width() > 0 && m_selRect.Height() > 0;
         break;
 
+    case Action::MovingObject:
+        // 끌었다가 제자리로 돌아왔으면 바뀐 것이 없으므로 기록을 버린다.
+        if (m_objectMovePushed && m_objectMoved == CSize(0, 0))
+            m_doc->DiscardLastUndo();
+        break;
+
     case Action::ResizeCanvas:
         if (m_resizeSize != CSize(m_doc->Width(), m_doc->Height()))
         {
@@ -917,6 +937,10 @@ void CCanvasView::CancelAction()
         break;
     case Action::MovingSelection:
         m_selRect = CRect(m_moveOrigin, m_selRect.Size());
+        break;
+    case Action::MovingObject:
+        if (m_objectMovePushed)
+            m_doc->DiscardLastUndo();   // 끌기 전 위치와 기록으로 되돌린다.
         break;
     default:
         break;
@@ -1129,11 +1153,93 @@ void CCanvasView::BeginSelect(CPoint image)
         return;
     }
 
+    // 객체 위를 누르면 맨 위 객체를 선택하고, 그대로 끌면 옮긴다.
+    const ObjectId hit = ObjectAt(image);
+    if (hit != kNoObject)
+    {
+        ClearSelection(true);
+        SetSelectedObject(hit);
+        BeginMoveObject(image);
+        return;
+    }
+
+    // 빈 곳: 객체 선택을 풀고 픽셀 선택 영역을 시작한다.
+    SetSelectedObject(kNoObject);
     ClearSelection(true);
     m_selStart = CPoint(std::clamp(static_cast<int>(image.x), 0, m_doc->Width()),
         std::clamp(static_cast<int>(image.y), 0, m_doc->Height()));
     m_selRect = CRect(m_selStart, m_selStart);
     StartCapture(Action::Selecting, 1);
+}
+
+// ---------------------------------------------------------------------------
+// 객체 선택, 이동
+
+const PaintObject* CCanvasView::SelectedObject() const
+{
+    if (m_selectedObject == kNoObject)
+        return nullptr;
+    // 읽기 전용으로 찾는다(수정용 FindObject는 합성 이미지를 다시 만들게 한다).
+    return std::as_const(*m_doc).FindObject(m_selectedObject);
+}
+
+ObjectId CCanvasView::ObjectAt(CPoint image) const
+{
+    // 화면에서 4px 안쪽이면 맞은 것으로 본다. 확대할수록 이미지 픽셀 기준 허용 범위는 줄어든다.
+    const int tolerance = (std::max)(1, static_cast<int>(std::lround(S(4) / Zoom())));
+    return m_doc->HitTestObject(image, tolerance);
+}
+
+void CCanvasView::SetSelectedObject(ObjectId id)
+{
+    if (id == m_selectedObject)
+        return;
+    m_selectedObject = id;
+    m_nudgeStateId = 0;
+    Invalidate(FALSE);
+    Notify(kRefreshAll);   // 삭제 버튼, 상태 표시줄
+}
+
+void CCanvasView::BeginMoveObject(CPoint image)
+{
+    m_objectDragStart = image;
+    m_objectMoved = CSize(0, 0);
+    m_objectMovePushed = false;
+    StartCapture(Action::MovingObject, 1);
+}
+
+void CCanvasView::UpdateMoveObject(CPoint image)
+{
+    const CSize target = image - m_objectDragStart;
+    if (target == m_objectMoved)
+        return;
+
+    // 실제로 움직이기 시작할 때 한 번만 기록한다. 클릭만 하면 기록이 남지 않는다.
+    if (!m_objectMovePushed)
+    {
+        m_doc->PushUndo();
+        m_objectMovePushed = true;
+    }
+    if (PaintObject* object = m_doc->FindObject(m_selectedObject))
+    {
+        PaintObjects::Offset(*object, target - m_objectMoved);
+        m_objectMoved = target;
+        Invalidate(FALSE);
+    }
+}
+
+void CCanvasView::NudgeSelectedObject(CSize delta)
+{
+    if (!SelectedObject())
+        return;
+
+    // 방향키를 누르고 있는 동안(그 사이 다른 변경이 없으면) 한 기록으로 묶는다.
+    if (m_doc->StateId() != m_nudgeStateId)
+        m_doc->PushUndo();
+    PaintObjects::Offset(*m_doc->FindObject(m_selectedObject), delta);
+    m_nudgeStateId = m_doc->StateId();
+    Invalidate(FALSE);
+    Notify(kRefreshAll);
 }
 
 void CCanvasView::Lift()
@@ -1194,6 +1300,14 @@ void CCanvasView::SelectAll()
 
 void CCanvasView::DeleteSelection()
 {
+    if (HasObjectSelection())
+    {
+        m_doc->PushUndo();
+        m_doc->RemoveObject(m_selectedObject);
+        SetSelectedObject(kNoObject);
+        return;
+    }
+
     if (!m_hasSelection)
         return;
 
@@ -1302,7 +1416,7 @@ void CCanvasView::ShowContextMenu(CPoint view)
     menu.AppendMenu(MF_STRING | pasteFlag, IDM_EDIT_PASTE, _T("붙여넣기(&P)"));
     menu.AppendMenu(MF_SEPARATOR);
     menu.AppendMenu(MF_STRING, IDM_EDIT_SELECT_ALL, _T("모두 선택(&A)"));
-    menu.AppendMenu(MF_STRING | selFlag, IDM_EDIT_DELETE, _T("삭제(&D)"));
+    menu.AppendMenu(MF_STRING | ((m_hasSelection || HasObjectSelection()) ? MF_ENABLED : MF_GRAYED), IDM_EDIT_DELETE, _T("삭제(&D)"));
     menu.AppendMenu(MF_STRING | selFlag, IDM_IMAGE_CROP, _T("자르기(&R)"));
     menu.AppendMenu(MF_SEPARATOR);
     menu.AppendMenu(MF_STRING, IDM_ROTATE_RIGHT, _T("오른쪽으로 90도 회전"));
@@ -1320,6 +1434,25 @@ void CCanvasView::ShowContextMenu(CPoint view)
 
 void CCanvasView::OnKeyDown(UINT nChar, UINT nRepCnt, UINT nFlags)
 {
+    // 방향키로 선택한 객체를 1픽셀씩 옮긴다.
+    if (HasObjectSelection() && m_action == Action::None)
+    {
+        CSize delta(0, 0);
+        switch (nChar)
+        {
+        case VK_LEFT:  delta.cx = -1; break;
+        case VK_RIGHT: delta.cx = 1; break;
+        case VK_UP:    delta.cy = -1; break;
+        case VK_DOWN:  delta.cy = 1; break;
+        default: break;
+        }
+        if (delta != CSize(0, 0))
+        {
+            NudgeSelectedObject(delta);
+            return;
+        }
+    }
+
     // 방향키로 선택 영역을 1픽셀씩 옮긴다.
     if (m_hasSelection && m_action == Action::None)
     {
@@ -1470,6 +1603,8 @@ void CCanvasView::CancelInteraction()
         CommitText();
     else if (m_hasSelection)
         ClearSelection(true);
+    else if (HasObjectSelection())
+        SetSelectedObject(kNoObject);
 }
 
 bool CCanvasView::GetCursorImagePos(CPoint& pos) const
@@ -1482,6 +1617,11 @@ bool CCanvasView::GetCursorImagePos(CPoint& pos) const
 
 bool CCanvasView::GetSelectionSize(CSize& size) const
 {
+    if (const PaintObject* object = SelectedObject())
+    {
+        size = PaintObjects::Bounds(*object).Size();
+        return true;
+    }
     if (!m_hasSelection && m_action != Action::Selecting)
         return false;
     size = m_selRect.Size();
@@ -1490,6 +1630,8 @@ bool CCanvasView::GetSelectionSize(CSize& size) const
 
 void CCanvasView::OnToolChanged()
 {
+    if (m_state->tool != Tool::Select)
+        SetSelectedObject(kNoObject);
     Invalidate(FALSE);
 }
 
@@ -1522,6 +1664,7 @@ void CCanvasView::OnDocumentChanged(bool resetScroll)
     }
     m_float.reset();
     m_hasSelection = false;
+    m_nudgeStateId = 0;   // 되돌린 뒤의 방향키 이동은 새 기록으로 남긴다.
     if (resetScroll)
         m_scrollX = m_scrollY = 0;
     UpdateScrollBars();

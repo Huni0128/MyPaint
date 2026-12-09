@@ -111,4 +111,12 @@ void Render(CDC& dc, const PaintObject& object)
         [&](const TextObject& text) { TextRender::Draw(dc, text.font, text.color, text.text, text.origin); },
     }, object.data);
 }
+
+void Offset(PaintObject& object, CSize delta)
+{
+    std::visit(Overloaded{
+        [&](ShapeObject& shape) { shape.p0 += delta; shape.p1 += delta; },
+        [&](TextObject& text) { text.origin += delta; },
+    }, object.data);
+}
 }
