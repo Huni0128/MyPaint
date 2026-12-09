@@ -42,6 +42,8 @@ public:
     void MergeSelectedObject();
     void BringSelectedObjectToFront();
     void SendSelectedObjectToBack();
+    // 선택한 객체 하나만 자기 가운데를 기준으로 돌리거나 뒤집는다.
+    void TransformSelectedObject(FlipRotate op);
     bool CopySelection();
     bool PasteImage(ImageOps::ImagePtr image);
     bool CropToSelection();

@@ -1697,6 +1697,16 @@ void CCanvasView::SendSelectedObjectToBack()
     Notify(kRefreshAll);
 }
 
+void CCanvasView::TransformSelectedObject(FlipRotate op)
+{
+    if (!HasObjectSelection())
+        return;
+    m_doc->PushUndo();
+    PaintObjects::TransformInPlace(*m_doc->FindObject(m_selectedObject), op);
+    Invalidate(FALSE);
+    Notify(kRefreshAll);   // 90도 돌리면 상태 표시줄의 크기도 바뀐다.
+}
+
 bool CCanvasView::CopySelection()
 {
     if (!m_hasSelection)
@@ -1806,6 +1816,15 @@ void CCanvasView::ShowContextMenu(CPoint view)
     const auto flag = [](bool enabled) { return MF_STRING | (enabled ? MF_ENABLED : MF_GRAYED); };
     menu.AppendMenu(flag(CanBringSelectedObjectToFront()), IDM_OBJECT_TO_FRONT, _T("맨 앞으로 가져오기(&F)"));
     menu.AppendMenu(flag(CanSendSelectedObjectToBack()), IDM_OBJECT_TO_BACK, _T("맨 뒤로 보내기(&B)"));
+    CMenu objectTransform;
+    objectTransform.CreatePopupMenu();
+    objectTransform.AppendMenu(MF_STRING, IDM_OBJECT_ROTATE_RIGHT, _T("오른쪽으로 90도 회전(&T)"));
+    objectTransform.AppendMenu(MF_STRING, IDM_OBJECT_ROTATE_LEFT, _T("왼쪽으로 90도 회전(&L)"));
+    objectTransform.AppendMenu(MF_STRING, IDM_OBJECT_ROTATE_180, _T("180도 회전(&8)"));
+    objectTransform.AppendMenu(MF_STRING, IDM_OBJECT_FLIP_H, _T("가로로 대칭 이동(&H)"));
+    objectTransform.AppendMenu(MF_STRING, IDM_OBJECT_FLIP_V, _T("세로로 대칭 이동(&V)"));
+    menu.AppendMenu(MF_POPUP | (HasObjectSelection() ? MF_ENABLED : MF_GRAYED),
+        reinterpret_cast<UINT_PTR>(objectTransform.Detach()), _T("객체 회전/대칭(&J)"));
     menu.AppendMenu(flag(HasObjectSelection()), IDM_OBJECT_MERGE_SELECTED, _T("선택한 객체 병합(&M)"));
     menu.AppendMenu(flag(HasObjects()), IDM_OBJECT_MERGE_ALL, _T("객체 병합(&O)"));
 

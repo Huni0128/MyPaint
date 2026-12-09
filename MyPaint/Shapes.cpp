@@ -70,26 +70,66 @@ std::vector<CPoint> PolygonPoints(ShapeKind kind, const Box& b)
     }
 }
 
+// 원래 모양 좌표(왼쪽 위 0,0)의 점을 orientation만큼 뒤집고 돌려 rect에 놓는다.
+// 픽셀 좌표를 정수로 옮기므로 돌린 모양이 rect에 꼭 맞고, 네 번 돌리면 원래대로 돌아온다.
+class PointMapper
+{
+public:
+    PointMapper(const Orientation& orientation, const CRect& rect)
+        : m_orientation(orientation), m_offset(rect.TopLeft()), m_local(rect.Size())
+    {
+        if (orientation.turns % 2)
+            std::swap(m_local.cx, m_local.cy);   // 원래 모양은 돌리기 전 크기
+    }
+
+    // 원래 모양을 만들 상자 (오른쪽/아래 포함)
+    Box LocalBox() const
+    {
+        return Box{ 0, 0, static_cast<double>(m_local.cx - 1), static_cast<double>(m_local.cy - 1) };
+    }
+
+    CPoint operator()(CPoint p) const
+    {
+        int w = m_local.cx;
+        int h = m_local.cy;
+        if (m_orientation.mirror)
+            p.x = w - 1 - p.x;
+        for (int i = 0; i < m_orientation.turns; ++i)
+        {
+            p = CPoint(h - 1 - p.y, p.x);   // 시계 방향 90도
+            std::swap(w, h);
+        }
+        return p + m_offset;
+    }
+
+private:
+    Orientation m_orientation;
+    CPoint m_offset;
+    CSize m_local;
+};
+
 // 하트 윤곽을 현재 경로에 추가한다. BeginPath ~ EndPath 사이에서 호출해야 한다.
-void AddHeartFigure(CDC& dc, const Box& b)
+void AddHeartFigure(CDC& dc, const Box& b, const PointMapper& map)
 {
     // 단위 상자 기준 베지어 곡선 4개
     const CPoint start = b.At(0.5, 0.25);
-    const CPoint curves[] = {
+    CPoint curves[] = {
         b.At(0.5, 0.0),  b.At(0.0, 0.0),  b.At(0.0, 0.3),
         b.At(0.0, 0.6),  b.At(0.35, 0.75), b.At(0.5, 1.0),
         b.At(0.65, 0.75), b.At(1.0, 0.6),  b.At(1.0, 0.3),
         b.At(1.0, 0.0),  b.At(0.5, 0.0),  b.At(0.5, 0.25),
     };
+    for (CPoint& point : curves)
+        point = map(point);
 
-    dc.MoveTo(start);
+    dc.MoveTo(map(start));
     dc.PolyBezierTo(curves, static_cast<int>(std::size(curves)));
     dc.CloseFigure();
 }
 
 // 도형을 GDI 호출로 내보낸다. 경로 밖에서 부르면 바로 그려지고, 경로 안에서 부르면 경로에 추가된다.
 // 하트는 베지어 경로라서 항상 경로 안에서 불러야 한다.
-void Emit(CDC& dc, ShapeKind kind, CPoint p0, CPoint p1)
+void Emit(CDC& dc, ShapeKind kind, CPoint p0, CPoint p1, const Orientation& orientation)
 {
     if (kind == ShapeKind::Line)
     {
@@ -102,8 +142,9 @@ void Emit(CDC& dc, ShapeKind kind, CPoint p0, CPoint p1)
     // GDI 도형 함수는 오른쪽/아래쪽 경계를 빼고 그리므로 1을 더한다.
     const CRect rect((std::min)(p0.x, p1.x), (std::min)(p0.y, p1.y),
         (std::max)(p0.x, p1.x) + 1, (std::max)(p0.y, p1.y) + 1);
-    const Box box{ static_cast<double>(rect.left), static_cast<double>(rect.top),
-                   static_cast<double>(rect.right - 1), static_cast<double>(rect.bottom - 1) };
+    // 타원, 사각형, 둥근 사각형은 뒤집거나 돌려도 같은 모양이라 상자만 쓴다.
+    const PointMapper map(orientation, rect);
+    const Box box = map.LocalBox();
 
     switch (kind)
     {
@@ -120,11 +161,13 @@ void Emit(CDC& dc, ShapeKind kind, CPoint p0, CPoint p1)
         break;
     }
     case ShapeKind::Heart:
-        AddHeartFigure(dc, box);
+        AddHeartFigure(dc, box, map);
         break;
     default:
     {
-        const std::vector<CPoint> points = PolygonPoints(kind, box);
+        std::vector<CPoint> points = PolygonPoints(kind, box);
+        for (CPoint& point : points)
+            point = map(point);
         if (!points.empty())
             dc.Polygon(points.data(), static_cast<int>(points.size()));
         break;
@@ -133,22 +176,22 @@ void Emit(CDC& dc, ShapeKind kind, CPoint p0, CPoint p1)
 }
 }
 
-void Draw(CDC& dc, ShapeKind kind, CPoint p0, CPoint p1)
+void Draw(CDC& dc, ShapeKind kind, CPoint p0, CPoint p1, const Orientation& orientation)
 {
     if (kind == ShapeKind::Heart)
     {
         dc.BeginPath();
-        Emit(dc, kind, p0, p1);
+        Emit(dc, kind, p0, p1, orientation);
         dc.EndPath();
         dc.StrokeAndFillPath();
         return;
     }
-    Emit(dc, kind, p0, p1);
+    Emit(dc, kind, p0, p1, orientation);
 }
 
-void AddPath(CDC& dc, ShapeKind kind, CPoint p0, CPoint p1)
+void AddPath(CDC& dc, ShapeKind kind, CPoint p0, CPoint p1, const Orientation& orientation)
 {
-    Emit(dc, kind, p0, p1);
+    Emit(dc, kind, p0, p1, orientation);
 }
 
 void CreateOutlinePen(CPen& pen, ShapeKind kind, const ShapeStyle& style)
@@ -169,7 +212,7 @@ void CreateOutlinePen(CPen& pen, ShapeKind kind, const ShapeStyle& style)
     }
 }
 
-void Render(CDC& dc, ShapeKind kind, CPoint p0, CPoint p1, const ShapeStyle& style)
+void Render(CDC& dc, ShapeKind kind, CPoint p0, CPoint p1, const ShapeStyle& style, const Orientation& orientation)
 {
     CPen pen;
     CreateOutlinePen(pen, kind, style);
@@ -182,7 +225,7 @@ void Render(CDC& dc, ShapeKind kind, CPoint p0, CPoint p1, const ShapeStyle& sty
 
     CPen* oldPen = dc.SelectObject(&pen);
     CBrush* oldBrush = dc.SelectObject(&brush);
-    Draw(dc, kind, p0, p1);
+    Draw(dc, kind, p0, p1, orientation);
     dc.SelectObject(oldBrush);
     dc.SelectObject(oldPen);
 }

@@ -15,6 +15,18 @@ enum class ShapeKind
     Count
 };
 
+// 90도 단위 회전/대칭
+enum class FlipRotate { RotateRight, RotateLeft, Rotate180, FlipHorizontal, FlipVertical };
+
+// 도형/텍스트 객체의 방향. 원래 모양을 가로로 뒤집고(mirror) 시계 방향으로 turns × 90도 돌린 것이다.
+// 객체의 상자(도형)나 글자 영역(텍스트)은 돌린 뒤의 모양을 감싸는 이미지 좌표 사각형이다.
+struct Orientation
+{
+    int turns = 0;             // 0 ~ 3
+    bool mirror = false;
+    bool IsIdentity() const { return turns == 0 && !mirror; }
+};
+
 constexpr int kSizeCount = 8;
 constexpr int kSizes[kSizeCount] = { 1, 2, 3, 5, 8, 12, 16, 24 };
 constexpr int kCustomColorCount = 10;

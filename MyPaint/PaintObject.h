@@ -16,14 +16,16 @@ struct ShapeObject
     CPoint p0;                 // 이미지 좌표. 선은 두 끝점, 나머지는 상자의 대각선 두 점
     CPoint p1;
     ShapeStyle style;          // 그릴 때 정해진 실제 색 (왼쪽/오른쪽 버튼 반영 후)
+    Orientation orientation;   // 선은 끝점을 직접 옮기므로 항상 기본값
 };
 
 struct TextObject
 {
     CString text;              // 줄 바꿈은 \r\n
-    CPoint origin;             // 왼쪽 위, 이미지 좌표
+    CPoint origin;             // 돌린 뒤 글자 영역의 왼쪽 위, 이미지 좌표
     LOGFONTW font{};           // lfHeight는 이미지 픽셀 단위
     COLORREF color = RGB(0, 0, 0);
+    Orientation orientation;
 };
 
 using ObjectData = std::variant<ShapeObject, TextObject>;
@@ -66,6 +68,11 @@ void Render(CDC& dc, const PaintObject& object);
 
 // 객체 전체를 delta만큼 옮긴다.
 void Offset(PaintObject& object, CSize delta);
+
+// 크기가 frame인 이미지 전체를 op대로 돌리거나 뒤집을 때, 객체가 같은 자리를 따라가게 옮기고 방향을 바꾼다.
+void Transform(PaintObject& object, FlipRotate op, CSize frame);
+// 객체 하나를 자기 상자의 가운데를 기준으로 돌리거나 뒤집는다.
+void TransformInPlace(PaintObject& object, FlipRotate op);
 
 // state의 property 값을 객체에 적용한다. 그 속성이 없는 종류(예: 텍스트의 두께)는 그대로 둔다.
 // 실제로 바뀌었으면 true

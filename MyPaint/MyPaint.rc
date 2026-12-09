@@ -138,6 +138,14 @@ BEGIN
         MENUITEM SEPARATOR
         MENUITEM "맨 앞으로 가져오기(&F)",           IDM_OBJECT_TO_FRONT
         MENUITEM "맨 뒤로 보내기(&B)",               IDM_OBJECT_TO_BACK
+        POPUP "객체 회전/대칭(&J)"
+        BEGIN
+            MENUITEM "오른쪽으로 90도 회전(&T)",     IDM_OBJECT_ROTATE_RIGHT
+            MENUITEM "왼쪽으로 90도 회전(&L)",       IDM_OBJECT_ROTATE_LEFT
+            MENUITEM "180도 회전(&8)",               IDM_OBJECT_ROTATE_180
+            MENUITEM "가로로 대칭 이동(&H)",         IDM_OBJECT_FLIP_H
+            MENUITEM "세로로 대칭 이동(&V)",         IDM_OBJECT_FLIP_V
+        END
         MENUITEM "선택한 객체 병합(&M)",             IDM_OBJECT_MERGE_SELECTED
         MENUITEM "객체 병합(&O)",                    IDM_OBJECT_MERGE_ALL
     END

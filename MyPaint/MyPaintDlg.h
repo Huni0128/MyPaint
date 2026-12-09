@@ -89,6 +89,8 @@ private:
     // 이미지 전체 변환: 기록을 남기고 객체를 모두 비트맵에 굳힌 뒤 transform 결과로 바꾼다.
     // transform이 실패하면 기록과 굳히기를 되돌리고 false
     bool TransformWholeImage(const std::function<ImageOps::ImagePtr(CImage&)>& transform);
+    // 이미지 전체 90도 회전/대칭: 비트맵은 transform 결과로 바꾸고, 객체는 굳히지 않고 같은 자리를 따라가게 옮긴다.
+    bool FlipRotateWholeImage(FlipRotate op, const std::function<ImageOps::ImagePtr(CImage&)>& transform);
     // 팔레트 왼쪽 클릭, 색 편집이 바꾸는 색(색 1 또는 색 2)
     StyleProperty ActiveColorProperty() const;
     HICON CreateAppIcon(int size);

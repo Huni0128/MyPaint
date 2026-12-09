@@ -338,3 +338,10 @@ std::vector<ObjectId> PaintDocument::ObjectsIntersecting(const CRect& rect) cons
     }
     return ids;
 }
+
+void PaintDocument::TransformObjects(FlipRotate op, CSize frame)
+{
+    for (PaintObject& object : m_objects)
+        PaintObjects::Transform(object, op, frame);
+    m_compositeDirty = true;
+}

@@ -47,6 +47,9 @@ public:
     // 그리는 순서(0 = 맨 아래). 없으면 -1
     int ObjectOrder(ObjectId id) const;
     // 맨 위 / 맨 아래로 옮긴다. 옮겼으면 true. 호출 전에 PushUndo()를 해 두어야 한다.
+    // 크기가 frame이던 이미지 전체를 op대로 돌리거나 뒤집었을 때 모든 객체를 따라 옮긴다.
+    // 비트맵은 건드리지 않는다. 호출 전에 PushUndo()를 해 두어야 한다.
+    void TransformObjects(FlipRotate op, CSize frame);
     bool MoveObjectToFront(ObjectId id);
     bool MoveObjectToBack(ObjectId id);
 

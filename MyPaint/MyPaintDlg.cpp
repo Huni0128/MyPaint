@@ -33,6 +33,20 @@ bool HasImageExtension(const CString& path)
     }
     return false;
 }
+
+// 이미지 회전/대칭 명령이면 해당 변환, 아니면(색 반전) 없음
+std::optional<FlipRotate> ToFlipRotate(UINT nID)
+{
+    switch (nID)
+    {
+    case IDM_ROTATE_RIGHT: return FlipRotate::RotateRight;
+    case IDM_ROTATE_LEFT:  return FlipRotate::RotateLeft;
+    case IDM_ROTATE_180:   return FlipRotate::Rotate180;
+    case IDM_FLIP_H:       return FlipRotate::FlipHorizontal;
+    case IDM_FLIP_V:       return FlipRotate::FlipVertical;
+    default:               return std::nullopt;
+    }
+}
 }
 
 BEGIN_MESSAGE_MAP(CMyPaintDlg, CDialog)
@@ -63,7 +77,7 @@ BEGIN_MESSAGE_MAP(CMyPaintDlg, CDialog)
     ON_COMMAND(IDM_IMAGE_CROP, &CMyPaintDlg::OnImageCrop)
     ON_COMMAND(IDM_IMAGE_RESIZE, &CMyPaintDlg::OnImageResize)
     ON_COMMAND_RANGE(IDM_ROTATE_RIGHT, IDM_IMAGE_INVERT, &CMyPaintDlg::OnImageTransform)
-    ON_COMMAND_RANGE(IDM_OBJECT_MERGE_ALL, IDM_OBJECT_TO_BACK, &CMyPaintDlg::OnObjectCommand)
+    ON_COMMAND_RANGE(IDM_OBJECT_MERGE_ALL, IDM_OBJECT_FLIP_V, &CMyPaintDlg::OnObjectCommand)
 
     ON_COMMAND_RANGE(IDM_TOOL_SELECT, IDM_TOOL_MAGNIFIER, &CMyPaintDlg::OnToolCommand)
     ON_COMMAND_RANGE(IDM_BRUSH_FIRST, IDM_BRUSH_FIRST + static_cast<int>(BrushKind::Count) - 1, &CMyPaintDlg::OnBrushCommand)
@@ -306,6 +320,12 @@ bool CMyPaintDlg::IsCommandEnabled(UINT id) const
         return m_canvas.CanBringSelectedObjectToFront();
     case IDM_OBJECT_TO_BACK:
         return m_canvas.CanSendSelectedObjectToBack();
+    case IDM_OBJECT_ROTATE_RIGHT:
+    case IDM_OBJECT_ROTATE_LEFT:
+    case IDM_OBJECT_ROTATE_180:
+    case IDM_OBJECT_FLIP_H:
+    case IDM_OBJECT_FLIP_V:
+        return m_canvas.HasObjectSelection();
     case IDM_EDIT_CUT:
     case IDM_EDIT_COPY:
     case IDM_IMAGE_CROP:
@@ -595,10 +615,26 @@ void CMyPaintDlg::OnImageTransform(UINT nID)
     else
     {
         CWaitCursor wait;
-        if (!TransformWholeImage(transform))
+        // 회전/대칭은 객체가 따라 움직이고, 색 반전은 객체를 굳힌 뒤 반전한다.
+        const std::optional<FlipRotate> op = ToFlipRotate(nID);
+        const bool done = op ? FlipRotateWholeImage(*op, transform) : TransformWholeImage(transform);
+        if (!done)
             return;
     }
     Refresh(kRefreshAll);
+}
+
+bool CMyPaintDlg::FlipRotateWholeImage(FlipRotate op, const std::function<ImageOps::ImagePtr(CImage&)>& transform)
+{
+    ImageOps::ImagePtr result = transform(m_doc.Image());
+    if (!result)
+        return false;
+    const CSize frame(m_doc.Width(), m_doc.Height());
+    m_doc.PushUndo();
+    m_doc.TransformObjects(op, frame);
+    m_doc.ReplaceImage(std::move(result));
+    m_canvas.OnDocumentChanged(false);   // 객체 선택은 유지되고, 손잡이는 옮긴 자리에 그려진다.
+    return true;
 }
 
 void CMyPaintDlg::OnObjectCommand(UINT nID)
@@ -611,6 +647,11 @@ void CMyPaintDlg::OnObjectCommand(UINT nID)
     case IDM_OBJECT_MERGE_SELECTED: m_canvas.MergeSelectedObject(); break;
     case IDM_OBJECT_TO_FRONT:       m_canvas.BringSelectedObjectToFront(); break;
     case IDM_OBJECT_TO_BACK:        m_canvas.SendSelectedObjectToBack(); break;
+    case IDM_OBJECT_ROTATE_RIGHT:   m_canvas.TransformSelectedObject(FlipRotate::RotateRight); break;
+    case IDM_OBJECT_ROTATE_LEFT:    m_canvas.TransformSelectedObject(FlipRotate::RotateLeft); break;
+    case IDM_OBJECT_ROTATE_180:     m_canvas.TransformSelectedObject(FlipRotate::Rotate180); break;
+    case IDM_OBJECT_FLIP_H:         m_canvas.TransformSelectedObject(FlipRotate::FlipHorizontal); break;
+    case IDM_OBJECT_FLIP_V:         m_canvas.TransformSelectedObject(FlipRotate::FlipVertical); break;
     default: break;
     }
 }

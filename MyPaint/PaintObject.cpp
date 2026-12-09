@@ -10,6 +10,133 @@ namespace
 template <class... Ts> struct Overloaded : Ts... { using Ts::operator()...; };
 template <class... Ts> Overloaded(Ts...) -> Overloaded<Ts...>;
 
+// x' = a·x + c·y + e, y' = b·x + d·y + f (XFORM과 같은 순서)
+struct Affine
+{
+    double a = 1, b = 0, c = 0, d = 1, e = 0, f = 0;
+};
+
+// first를 적용한 뒤 second를 적용하는 변환
+Affine Then(const Affine& first, const Affine& second)
+{
+    return Affine{
+        second.a * first.a + second.c * first.b,
+        second.b * first.a + second.d * first.b,
+        second.a * first.c + second.c * first.d,
+        second.b * first.c + second.d * first.d,
+        second.a * first.e + second.c * first.f + second.e,
+        second.b * first.e + second.d * first.f + second.f,
+    };
+}
+
+// 원래 모양의 영역 [0, w) × [0, h)를 o만큼 뒤집고 돌린 뒤, 그 왼쪽 위가 topLeft에 오게 옮기는 변환.
+// 픽셀 경계 기준이라 돌린 결과가 돌린 영역 [0, h) × [0, w)에 꼭 맞는다.
+Affine OrientationTransform(const Orientation& o, CSize size, CPoint topLeft)
+{
+    double w = size.cx;
+    double h = size.cy;
+    Affine m;
+    if (o.mirror)
+        m = Then(m, Affine{ -1, 0, 0, 1, w, 0 });         // x → w - x
+    for (int i = 0; i < o.turns; ++i)
+    {
+        m = Then(m, Affine{ 0, 1, -1, 0, h, 0 });          // 시계 방향 90도: (x, y) → (h - y, x)
+        std::swap(w, h);
+    }
+    return Then(m, Affine{ 1, 0, 0, 1, static_cast<double>(topLeft.x), static_cast<double>(topLeft.y) });
+}
+
+// 텍스트용: 방향이 있으면 dc에 world transform을 걸어, 원래 모양 좌표로 그린 것이 돌린 자리에 나오게 한다.
+// (도형은 Shapes가 점을 직접 옮긴다. GDI 글자는 돌려 그릴 다른 방법이 없다)
+// 기본 방향이면 아무것도 하지 않는다. 기존 변환(예: 미리 보기의 뷰포트) 위에 겹쳐 적용한다.
+class OrientedScope
+{
+public:
+    OrientedScope(CDC& dc, const Orientation& o, CSize localSize, CPoint topLeft)
+        : m_dc(dc), m_active(!o.IsIdentity())
+    {
+        if (!m_active)
+            return;
+        m_oldMode = ::SetGraphicsMode(dc, GM_ADVANCED);
+        ::GetWorldTransform(dc, &m_old);
+        const Affine m = OrientationTransform(o, localSize, topLeft);
+        const XFORM xform{ static_cast<FLOAT>(m.a), static_cast<FLOAT>(m.b), static_cast<FLOAT>(m.c),
+                           static_cast<FLOAT>(m.d), static_cast<FLOAT>(m.e), static_cast<FLOAT>(m.f) };
+        ::ModifyWorldTransform(dc, &xform, MWT_LEFTMULTIPLY);
+    }
+    ~OrientedScope()
+    {
+        if (!m_active)
+            return;
+        ::SetWorldTransform(m_dc, &m_old);   // GM_COMPATIBLE로 돌아가려면 먼저 원래 변환으로 되돌려야 한다.
+        ::SetGraphicsMode(m_dc, m_oldMode);
+    }
+    OrientedScope(const OrientedScope&) = delete;
+    OrientedScope& operator=(const OrientedScope&) = delete;
+
+private:
+    CDC& m_dc;
+    bool m_active;
+    int m_oldMode = GM_COMPATIBLE;
+    XFORM m_old{};
+};
+
+// 텍스트를 돌리기 전 글자 영역의 크기
+CSize TextLocalSize(const TextObject& text)
+{
+    return TextRender::Measure(text.font, text.text);
+}
+
+// ---- 90도 단위 회전/대칭 ----
+
+// frame(W × H) 안의 픽셀 좌표를 op대로 옮긴다. ImageOps::Rotate90 / Flip과 같은 대응
+CPoint MapPoint(CPoint p, FlipRotate op, CSize frame)
+{
+    switch (op)
+    {
+    case FlipRotate::RotateRight:    return CPoint(frame.cy - 1 - p.y, p.x);
+    case FlipRotate::RotateLeft:     return CPoint(p.y, frame.cx - 1 - p.x);
+    case FlipRotate::Rotate180:      return CPoint(frame.cx - 1 - p.x, frame.cy - 1 - p.y);
+    case FlipRotate::FlipHorizontal: return CPoint(frame.cx - 1 - p.x, p.y);
+    case FlipRotate::FlipVertical:   return CPoint(p.x, frame.cy - 1 - p.y);
+    }
+    return p;
+}
+
+// 오른쪽/아래를 뺀 사각형을 옮긴다.
+CRect MapRect(const CRect& rect, FlipRotate op, CSize frame)
+{
+    const CPoint a = MapPoint(rect.TopLeft(), op, frame);
+    const CPoint b = MapPoint(CPoint(rect.right - 1, rect.bottom - 1), op, frame);
+    return CRect((std::min)(a.x, b.x), (std::min)(a.y, b.y), (std::max)(a.x, b.x) + 1, (std::max)(a.y, b.y) + 1);
+}
+
+// 지금 방향(뒤집고 돌림) 위에 op를 더한다.
+// 가로 대칭 F와 회전 R은 F·R^t = R^(-t)·F 관계라서 대칭하면 회전 방향이 반대가 된다.
+void Apply(Orientation& o, FlipRotate op)
+{
+    switch (op)
+    {
+    case FlipRotate::RotateRight: o.turns = (o.turns + 1) % 4; break;
+    case FlipRotate::RotateLeft:  o.turns = (o.turns + 3) % 4; break;
+    case FlipRotate::Rotate180:   o.turns = (o.turns + 2) % 4; break;
+    case FlipRotate::FlipHorizontal:
+        o.turns = (4 - o.turns) % 4;
+        o.mirror = !o.mirror;
+        break;
+    case FlipRotate::FlipVertical:   // 세로 대칭 = 180도 회전 · 가로 대칭
+        o.turns = (6 - o.turns) % 4;
+        o.mirror = !o.mirror;
+        break;
+    }
+}
+
+CSize FrameAfter(CSize frame, FlipRotate op)
+{
+    const bool quarter = op == FlipRotate::RotateRight || op == FlipRotate::RotateLeft;
+    return quarter ? CSize(frame.cy, frame.cx) : frame;
+}
+
 // 도형이 차지하는 영역을 GDI 경로로 만든다.
 // strokeWidth > 0이면 그 굵기로 윤곽선을 넓힌 영역을, withInterior면 안쪽 영역을 합친다.
 // 그리기와 같은 Shapes::AddPath, Shapes::CreateOutlinePen을 써서 모양과 이음새가 그대로 맞는다.
@@ -22,7 +149,7 @@ bool BuildShapeRegion(const ShapeObject& shape, int strokeWidth, bool withInteri
     auto addPathRegion = [&](bool widen)
     {
         dc.BeginPath();
-        Shapes::AddPath(dc, shape.kind, shape.p0, shape.p1);
+        Shapes::AddPath(dc, shape.kind, shape.p0, shape.p1, shape.orientation);
         dc.EndPath();
         if (widen)
             dc.WidenPath();
@@ -79,7 +206,11 @@ bool ShapeHitTest(const ShapeObject& shape, CPoint point, int tolerance)
 
 CRect TextBounds(const TextObject& text)
 {
-    return CRect(text.origin, TextRender::Measure(text.font, text.text));
+    // 90도나 270도 돌렸으면 가로세로가 바뀐다.
+    CSize size = TextLocalSize(text);
+    if (text.orientation.turns % 2)
+        std::swap(size.cx, size.cy);
+    return CRect(text.origin, size);
 }
 }
 
@@ -164,8 +295,13 @@ bool SetPartColor(PaintObject& object, ObjectPart part, COLORREF color)
 void Render(CDC& dc, const PaintObject& object)
 {
     std::visit(Overloaded{
-        [&](const ShapeObject& shape) { Shapes::Render(dc, shape.kind, shape.p0, shape.p1, shape.style); },
-        [&](const TextObject& text) { TextRender::Draw(dc, text.font, text.color, text.text, text.origin); },
+        [&](const ShapeObject& shape) { Shapes::Render(dc, shape.kind, shape.p0, shape.p1, shape.style, shape.orientation); },
+        [&](const TextObject& text)
+        {
+            OrientedScope scope(dc, text.orientation, TextLocalSize(text), text.origin);
+            const CPoint at = text.orientation.IsIdentity() ? text.origin : CPoint(0, 0);
+            TextRender::Draw(dc, text.font, text.color, text.text, at);
+        },
     }, object.data);
 }
 
@@ -176,6 +312,47 @@ void Offset(PaintObject& object, CSize delta)
         [&](TextObject& text) { text.origin += delta; },
     }, object.data);
 }
+
+void Transform(PaintObject& object, FlipRotate op, CSize frame)
+{
+    std::visit(Overloaded{
+        [&](ShapeObject& shape)
+        {
+            shape.p0 = MapPoint(shape.p0, op, frame);
+            shape.p1 = MapPoint(shape.p1, op, frame);
+            // 선은 끝점만 옮기면 된다. 상자 도형은 상자만 옮기면 삼각형, 화살표처럼 방향이 있는
+            // 모양이 그대로 남으므로 방향도 바꾼다.
+            if (shape.kind != ShapeKind::Line)
+                Apply(shape.orientation, op);
+        },
+        [&](TextObject& text)
+        {
+            const CRect area = MapRect(TextBounds(text), op, frame);
+            Apply(text.orientation, op);
+            text.origin = area.TopLeft();
+        },
+    }, object.data);
+}
+
+void TransformInPlace(PaintObject& object, FlipRotate op)
+{
+    // 자기 상자를 frame으로 보고 돌린 뒤, 돌린 상자의 가운데가 원래 가운데에 오게 옮긴다.
+    // (정수 나눗셈은 0 쪽으로 버리므로 네 번 돌리면 제자리로 돌아온다)
+    const CRect frame = std::visit(Overloaded{
+        [](const ShapeObject& shape)
+        {
+            const CRect box = ShapeBox(shape);
+            return CRect(box.left, box.top, box.right + 1, box.bottom + 1);
+        },
+        [](const TextObject& text) { return TextBounds(text); },
+    }, object.data);
+
+    Offset(object, CSize(-frame.left, -frame.top));
+    Transform(object, op, frame.Size());
+    const CSize after = FrameAfter(frame.Size(), op);
+    Offset(object, CSize(frame.left + (frame.Width() - after.cx) / 2, frame.top + (frame.Height() - after.cy) / 2));
+}
+
 
 void SetOutlineFill(ShapeStyle& style, ShapeKind kind, bool outline, bool fill)
 {
